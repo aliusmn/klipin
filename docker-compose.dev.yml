@@ -1,0 +1,159 @@
+# Development stack with hot reload. Start with:
+#   docker compose -f docker-compose.dev.yml watch
+# Web:  http://localhost:${DEV_WEB_PORT:-3300}   (Caddy, as in production: /api → Fastify, the rest → next dev)
+# API:  http://localhost:${DEV_API_PORT:-4400}   (Fastify directly, for curl/debugging)
+# DB:   localhost:${DEV_DB_PORT:-5544}            (user/pass/db: klipin)
+# Mail: http://localhost:${DEV_MAIL_PORT:-8026}   (Mailpit inbox for verification / reset emails)
+#
+# Optional HTTPS tunnel (TikTok and other providers that refuse http://localhost): put COMPOSE_PROFILES=tunnel,
+# NGROK_AUTHTOKEN and DEV_PUBLIC_URL in .env. See docs/dev-tunnel.md. Local development only.
+#
+# `watch` copies changed files from the host into the containers, where `tsx watch` (api, worker) and
+# `next dev` (web) pick them up instantly. This avoids bind mounts, whose file events don't reach Linux
+# containers reliably on Windows. Changing a package.json rebuilds the image.
+
+name: klipin-dev
+
+x-app: &app
+  build: { context: ., dockerfile: deploy/dev.Dockerfile }
+  image: klipin-dev
+  env_file:
+    - path: .env
+      required: false
+  volumes: [devdata:/data]
+  restart: unless-stopped
+
+# Where the browser reaches the web app. Defaults to localhost; with the tunnel profile it is the developer's
+# ngrok dev domain (e.g. https://name.ngrok-free.dev), so OAuth redirects and email links point there.
+x-public-url: &public-url ${DEV_PUBLIC_URL:-http://localhost:${DEV_WEB_PORT:-3300}}
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://klipin:klipin@postgres:5432/klipin
+  REDIS_URL: redis://redis:6379
+  STORAGE_DIR: /data/storage
+  WHISPER_MODEL: /data/models/ggml-small.bin
+  PUBLIC_URL: *public-url
+  # `watch` replaces files instead of editing them in place, which makes tsx's inotify watcher lose track
+  # after the first change. Polling the ~30 source files inside the container is cheap and reliable.
+  CHOKIDAR_USEPOLLING: "true"
+  CHOKIDAR_INTERVAL: "300"
+  # All auth emails (verification, password reset) go to Mailpit: open http://localhost:${DEV_MAIL_PORT:-8026}
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  SMTP_SECURE: "false"
+  SMTP_USER: ""
+  SMTP_PASS: ""
+  MAIL_FROM: Klipin Studio <no-reply@klipin.local>
+
+x-api-watch: &api-watch
+  watch:
+    - { action: sync, path: ./apps/api/src, target: /app/apps/api/src }
+    - { action: sync, path: ./apps/api/drizzle, target: /app/apps/api/drizzle }
+    - { action: sync, path: ./apps/api/fonts, target: /app/apps/api/fonts }
+    - { action: sync, path: ./apps/api/py, target: /app/apps/api/py }
+    - { action: rebuild, path: ./deploy/dev.Dockerfile }
+    - { action: rebuild, path: ./apps/api/package.json }
+    - { action: rebuild, path: ./package-lock.json }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: klipin
+      POSTGRES_PASSWORD: klipin
+      POSTGRES_DB: klipin
+    ports: ["${DEV_DB_PORT:-5544}:5432"]
+    volumes: [devpg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U klipin"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Catches every outgoing email in development. Web inbox: http://localhost:${DEV_MAIL_PORT:-8026}
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["${DEV_MAIL_PORT:-8026}:8025"]
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_MAX_MESSAGES: "500"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [devredis:/data]
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    working_dir: /app/apps/api
+    # Apply migrations, then run the API with tsx watch (restarts on every change in src/).
+    command: ["sh", "-c", "npx tsx src/db/migrate.ts && exec npx tsx watch src/server.ts"]
+    environment: *app-env
+    ports: ["${DEV_API_PORT:-4400}:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      mailpit: { condition: service_started }
+    develop: *api-watch
+
+  worker:
+    <<: *app
+    working_dir: /app/apps/api
+    command: ["npx", "tsx", "watch", "src/worker.ts"]
+    environment:
+      <<: *app-env
+      NEEDS_WHISPER: "1"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    develop: *api-watch
+
+  web:
+    <<: *app
+    working_dir: /app/apps/web
+    command: ["npx", "next", "dev", "-p", "3000", "-H", "0.0.0.0"]
+    environment:
+      API_URL: http://api:4000
+      # Lets next dev serve its HMR/dev resources to the tunnel host too (allowedDevOrigins in next.config.ts).
+      PUBLIC_URL: *public-url
+      # Same origin: Caddy sends /api (uploads included) straight to Fastify, past the Next dev proxy's 10 MB cap.
+      NEXT_PUBLIC_UPLOAD_ORIGIN: ""
+    depends_on: [api]
+    develop:
+      watch:
+        - action: sync
+          path: ./apps/web
+          target: /app/apps/web
+          ignore: [node_modules/, .next/, tsconfig.tsbuildinfo]
+        - { action: rebuild, path: ./apps/web/package.json }
+        - { action: rebuild, path: ./package-lock.json }
+
+  # The production Caddyfile (DOMAIN unset → plain HTTP on :80), so dev routes /api exactly like production.
+  caddy:
+    image: caddy:2-alpine
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    ports: ["${DEV_WEB_PORT:-3300}:80"]
+    depends_on: [web, api]
+    restart: unless-stopped
+
+  # HTTPS tunnel to Caddy on the developer's own ngrok dev domain. Only with COMPOSE_PROFILES=tunnel.
+  # Inspector (requests, replays): http://localhost:${DEV_NGROK_PORT:-4040}
+  ngrok:
+    image: ngrok/ngrok:latest
+    profiles: [tunnel]
+    # Compose interpolates every service, even ones whose profile is off, so these can't be `:?` required;
+    # ngrok itself exits with a clear error when either is missing.
+    command: ["http", "caddy:80", "--url", "${DEV_PUBLIC_URL:-}"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    ports: ["${DEV_NGROK_PORT:-4040}:4040"]
+    depends_on: [caddy]
+    restart: unless-stopped
+
+volumes:
+  devdata:
+  devpg:
+  devredis:

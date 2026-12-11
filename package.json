@@ -1,0 +1,21 @@
+{
+  "name": "klipin",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Klipin Studio — AI-assisted video clipper with auto transcript and auto publish to TikTok, YouTube Shorts and Facebook Reels",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c blue,magenta,green \"npm:dev:api\" \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:api": "npm run dev -w apps/api",
+    "dev:worker": "npm run worker:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "db:push": "npm run db:push -w apps/api",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

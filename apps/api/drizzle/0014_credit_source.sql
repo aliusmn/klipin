@@ -1,0 +1,1 @@
+ALTER TABLE "clips" ADD COLUMN "credit_source" boolean DEFAULT true NOT NULL;

@@ -1,0 +1,15 @@
+# Routes /api straight to Fastify (big uploads, video streaming) and everything else to Next.js.
+# Replace :80 with your domain (e.g. klipin.example.com) to get automatic HTTPS.
+{$DOMAIN::80} {
+	request_body {
+		max_size 5GB
+	}
+	handle /api/* {
+		reverse_proxy api:4000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

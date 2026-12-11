@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+storage
+models
+.env
+apps/*/.env
+*.log
+next-env.d.ts
+apps/web/AGENTS.md
+dump.rdb
