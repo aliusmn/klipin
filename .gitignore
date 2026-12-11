@@ -1,11 +1,51 @@
-node_modules
-.next
-dist
-storage
-models
-.env
-apps/*/.env
-*.log
+# Dependencies
+node_modules/
+
+# Build output
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
 next-env.d.ts
-apps/web/AGENTS.md
+
+# Test output
+coverage/
+
+# Environment: only the template is committed
+.env
+.env.*
+!.env.example
+
+# Runtime data (uploads, renders, whisper models, local redis dump)
+storage/
+models/
 dump.rdb
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Secrets and certificates
+*.pem
+*.key
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Tooling-local files
+.claude/settings.local.json
+apps/web/AGENTS.md
+.vercel/
