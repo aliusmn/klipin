@@ -7,6 +7,10 @@ One Google OAuth client powers two features:
 | Sign in with Google | `${PUBLIC_URL}/api/auth/google/callback` | `openid email profile` |
 | YouTube Shorts upload + statistics | `${PUBLIC_URL}/api/integrations/youtube/callback` | `youtube.upload`, `youtube.readonly` |
 
+After the upload, Klipin waits for YouTube to process the Short, then sets the clip's cover frame as its thumbnail
+(`thumbnails.set`, 50 quota units). Custom thumbnails need a **verified channel** (https://www.youtube.com/verify);
+if YouTube refuses, the post stays published and shows the reason as a warning.
+
 Env: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. Google accepts `http://localhost`, so development needs **no** tunnel.
 
 ## Stage A: development

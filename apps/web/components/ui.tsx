@@ -163,15 +163,43 @@ export function Toggle({ checked, onChange, label, desc }: { checked: boolean; o
   );
 }
 
+/** "#rrggbb" from typed text: 6 or 3 hex digits, with or without "#"; null when it is not a colour (yet). */
+function parseHex(text: string, shorthand: boolean): string | null {
+  const digits = text.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{6}$/i.test(digits)) return `#${digits.toLowerCase()}`;
+  if (shorthand && /^[0-9a-f]{3}$/i.test(digits)) return `#${[...digits.toLowerCase()].map((c) => c + c).join("")}`;
+  return null;
+}
+
+/**
+ * A colour as a picker plus a hex field. The field keeps what is being typed and passes each complete 6-digit colour
+ * on; leaving it (or Enter) also accepts 3-digit shorthand and puts back the current colour when the text is not one.
+ */
 export function ColorInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const hex = parseHex(text, true);
+    if (hex && hex !== value.toLowerCase()) onChange(hex);
+    setDraft(null);
+  };
   return (
     <div className="space-y-1.5">
       <span className="text-[11px] font-medium uppercase tracking-wider text-muted">{label}</span>
       <div className="flex h-8 items-center gap-2 rounded-lg border border-line bg-panel-2 px-1.5">
         <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="size-5 cursor-pointer rounded border-0 bg-transparent p-0" />
         <input
-          value={value}
-          onChange={(e) => /^#[0-9a-fA-F]{0,6}$/.test(e.target.value) && e.target.value.length === 7 && onChange(e.target.value)}
+          value={draft ?? value}
+          maxLength={7}
+          spellCheck={false}
+          aria-label={`${label} (hex)`}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const hex = parseHex(e.target.value, false);
+            if (hex) onChange(hex);
+          }}
+          onBlur={(e) => commit(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           className="tc w-full bg-transparent text-xs uppercase outline-none"
         />
       </div>

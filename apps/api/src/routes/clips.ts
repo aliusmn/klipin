@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, eq, inArray, ne } from "drizzle-orm";
@@ -49,7 +50,8 @@ const createBody = z.object({
   render: z.boolean().default(false),
 });
 
-const patchBody = z.object(clipFields).partial();
+// The hook is the AI's suggestion and is not edited: a clip shows its own text through design.opening.text.
+const patchBody = z.object(clipFields).omit({ hook: true }).partial();
 
 const reframeQuery = z.object({
   start: z.coerce.number().min(0),
@@ -154,7 +156,11 @@ export async function clipRoutes(app: FastifyInstance) {
     if (project.durationSec) end = Math.min(end, project.durationSec);
     validateRange(start, end, project.durationSec);
     const rangeChanged = start !== clip.startSec || end !== clip.endSec;
-    const changesOutput = rangeChanged || body.aspect !== undefined || body.design !== undefined || body.hook !== undefined;
+    // The editor saves every field each time: only a value that differs makes the rendered file outdated.
+    const changesOutput =
+      rangeChanged ||
+      (body.aspect !== undefined && body.aspect !== clip.aspect) ||
+      (body.design !== undefined && !isDeepStrictEqual(body.design, clip.design));
     const [updated] = await db
       .update(schema.clips)
       .set({

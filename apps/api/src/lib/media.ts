@@ -65,9 +65,15 @@ export async function extractAudio(input: string, output: string, range?: { star
   await run(config.bin.ffmpeg, ["-y", ...seek, "-i", input, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", output]);
 }
 
-export async function makeThumbnail(input: string, output: string, atSec: number) {
+/** The cover second of a video that has no better moment (such as its hook on screen): early, but past any fade-in. */
+export const defaultCoverSec = (durationSec: number) => Math.min(2.5, durationSec / 2);
+
+/** Grab one frame as a JPEG: 640 px wide for Klipin's own previews, or full size (width null) for a post's thumbnail. */
+export async function makeThumbnail(input: string, output: string, atSec: number, width: number | null = 640) {
   await run(config.bin.ffmpeg, [
-    "-y", "-ss", String(Math.max(0, atSec)), "-i", input, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", output,
+    "-y", "-ss", String(Math.max(0, atSec)), "-i", input, "-frames:v", "1",
+    ...(width ? ["-vf", `scale=${width}:-2`, "-q:v", "4"] : ["-q:v", "2"]),
+    output,
   ]);
 }
 

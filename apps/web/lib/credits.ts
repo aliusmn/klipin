@@ -34,6 +34,7 @@ const REASON: Record<string, string> = {
   narration_write: "Tulis narasi AI",
   character_sheet: "Gambar tokoh AI",
   shot_video: "Video shot AI",
+  prompt_video: "Video dari prompt",
   assemble: "Gabung video",
   // Ledger rows of the removed kids' stories feature keep their labels.
   story_write: "Tulis cerita anak AI",

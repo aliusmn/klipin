@@ -8,6 +8,7 @@ Statistics come from `video/query`.
 | Env | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
 | Redirect URI | `${PUBLIC_URL}/api/integrations/tiktok/callback`, must be **https** |
 | Scopes | `user.info.basic`, `video.publish`, `video.upload`, `video.list` |
+| Thumbnail | The clip's cover frame, picked with `post_info.video_cover_timestamp_ms` (the API takes no image) |
 | Code | `apps/api/src/lib/social.ts` (`authorizeUrl`, `exchangeCode`, `publishTikTok`, `fetchPostStats`) |
 
 ## Limits before the audit

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Check, UploadCloud, X } from "lucide-react";
-import { api, importVideo, IMPORT_LANGUAGES, type Compilation, type CompilationStatus, type ImportLanguage } from "@/lib/api";
+import { api, importVideo, IMPORT_LANGUAGES, projectThumb, type Compilation, type CompilationStatus, type ImportLanguage } from "@/lib/api";
 import { useVideos } from "@/lib/videos";
 import { Youtube } from "./icons";
 import { CANVAS, labelCenterY, LABEL_SCALE, textLookStyle, type TextLook } from "@/lib/design";
@@ -185,7 +185,7 @@ export function CompilationFormModal({ wid, onClose, onCreated }: { wid: string;
                     >
                       <Order n={order} />
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {p.hasThumbnail && <img src={`/api/projects/${p.id}/thumb`} alt="" className="h-9 w-16 shrink-0 rounded object-cover" />}
+                      {p.hasThumbnail && <img src={projectThumb(p.id)} alt="" className="h-9 w-16 shrink-0 rounded object-cover" />}
                       <span className="min-w-0 flex-1 truncate text-sm">{p.title}</span>
                       {p.status !== "ready" ? <Badge tone="warn">Diproses</Badge> : p.durationSec !== null && <span className="text-xs text-muted">{dur(p.durationSec)}</span>}
                     </button>

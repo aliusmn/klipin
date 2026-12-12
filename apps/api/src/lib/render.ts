@@ -3,9 +3,11 @@ import path from "node:path";
 import { config } from "../config.js";
 import { run } from "./proc.js";
 import { ensureDir, exists, paths, removeQuiet } from "./storage.js";
-import { probe } from "./media.js";
+import { defaultCoverSec, probe } from "./media.js";
 import type { ClipAspect, Segment } from "../db/schema.js";
-import type { ClipDesign, TextLook } from "./design.js";
+import type { ClipDesign, FontName, TextLook } from "./design.js";
+import { assFontScale } from "./fonts.js";
+import { frameLayers, frameReach, layerBounds, type Contour, type FrameLayer } from "./frames.js";
 import { synthesize } from "./tts/index.js";
 import { segmentsBetween } from "./transcript.js";
 import { CutTimeline, planCuts } from "./edit.js";
@@ -124,8 +126,12 @@ const STYLE_FORMAT =
 /** Left and right margin of every style: the widest a line of text may be is the canvas width minus twice this. */
 const ASS_MARGIN = 70;
 
-function style(name: string, o: { font: string; size: number; color: string; outlineColor: string; outline: number; box: boolean; shadow?: number; alpha?: number }) {
-  return `Style: ${name},${o.font},${Math.round(o.size)},${assColor(o.color, o.alpha ?? 0)},${assColor(o.color)},${assColor(o.outlineColor, o.alpha ?? 0)},${assColor(o.box ? o.outlineColor : "#000000", o.box ? o.alpha ?? 0 : 0.6)},-1,0,0,0,100,100,0,0,${o.box ? 3 : 1},${o.outline},${o.shadow ?? 0},5,${ASS_MARGIN},${ASS_MARGIN},0,1`;
+/**
+ * An ASS style; `size` is the CSS-like font size of the design, converted to libass's by assFontScale(), and `weight`
+ * the font weight the editor preview uses for the same text (800 unless given).
+ */
+function style(name: string, o: { font: FontName; size: number; weight?: number; color: string; outlineColor: string; outline: number; box: boolean; shadow?: number; alpha?: number }) {
+  return `Style: ${name},${o.font},${Math.round(o.size * assFontScale(o.font))},${assColor(o.color, o.alpha ?? 0)},${assColor(o.color)},${assColor(o.outlineColor, o.alpha ?? 0)},${assColor(o.box ? o.outlineColor : "#000000", o.box ? o.alpha ?? 0 : 0.6)},${o.weight ?? 800},0,0,0,100,100,0,0,${o.box ? 3 : 1},${o.outline},${o.shadow ?? 0},5,${ASS_MARGIN},${ASS_MARGIN},0,1`;
 }
 
 function assHeader(W: number, H: number, styles: string[]) {
@@ -240,6 +246,7 @@ function buildMainAss(opts: {
       style("Watermark", {
         font: w.font,
         size: w.size * k,
+        weight: 700,
         color: w.color,
         outlineColor: "#000000",
         outline: Math.round(2 * k),
@@ -268,8 +275,8 @@ function buildMainAss(opts: {
 
 /** Where libass draws a piece of text on the canvas, in pixels. */
 type TextBox = { x1: number; y1: number; x2: number; y2: number };
-/** The opening hook as ASS text with its line breaks fixed (\N), and where it lands (null when it has no box). */
-type OpeningText = { text: string; box: TextBox | null };
+/** The opening hook broken into lines (ASS-escaped), and where its inked text lands (null without a box or text). */
+type OpeningText = { lines: string[]; ink: TextBox | null };
 
 // The editor preview mirrors these (openingTextStyle in apps/web/lib/design.ts) — keep in sync.
 /** Outline width of hook text without a box, px on a 1080-wide canvas. */
@@ -278,20 +285,27 @@ const OPENING_OUTLINE = 6;
 const OPENING_PADDING = 22;
 /** A title card shows the hook this much larger than the overlay does. */
 const CARD_TEXT_SCALE = 1.1;
+/** Distance between lines of hook text and height of each in its box, in font sizes (CSS line-height). */
+const OPENING_LINE_HEIGHT = 1.15;
 
-/** A rectangle w×h with corners of radius r, as an ASS drawing (cubic Béziers approximate the quarter circles). */
-function roundedRect(w: number, h: number, r: number) {
-  const n = (v: number) => Math.round(v * 10) / 10;
-  if (r <= 0) return `m 0 0 l ${n(w)} 0 l ${n(w)} ${n(h)} l 0 ${n(h)}`;
-  const c = r * 0.4477; // r·(1 − 0.5523): control points of a circular quarter arc
-  return [
-    `m ${n(r)} 0`,
-    `l ${n(w - r)} 0 b ${n(w - c)} 0 ${n(w)} ${n(c)} ${n(w)} ${n(r)}`,
-    `l ${n(w)} ${n(h - r)} b ${n(w)} ${n(h - c)} ${n(w - c)} ${n(h)} ${n(w - r)} ${n(h)}`,
-    `l ${n(r)} ${n(h)} b ${n(c)} ${n(h)} 0 ${n(h - c)} 0 ${n(h - r)}`,
-    `l 0 ${n(r)} b 0 ${n(c)} ${n(c)} 0 ${n(r)} 0`,
-  ].join(" ");
+/**
+ * Vertical centres of `count` lines of hook text, OPENING_LINE_HEIGHT apart around the hook's position. Each line is
+ * its own ASS event: libass spaces the lines of one event by the font's own line height, much wider than the preview.
+ */
+function openingLineCentres(o: ClipDesign["opening"], W: number, H: number, sizeScale: number, count: number) {
+  const lineHeight = OPENING_LINE_HEIGHT * o.size * (W / 1080) * sizeScale;
+  return Array.from({ length: count }, (_, i) => Math.round(o.y * H + (i - (count - 1) / 2) * lineHeight));
 }
+
+/**
+ * An opening frame's contours as an ASS drawing, moved so their bounds start at (0, 0): libass shifts drawings that
+ * reach into negative coordinates.
+ */
+const assDrawing = (contours: Contour[], left: number, top: number) => {
+  const n = (v: number, i: number) => Math.round((v - (i % 2 ? top : left)) * 10) / 10;
+  const pair = (p: number[]) => p.map(n).join(" ");
+  return contours.map((c) => [`m ${pair(c.start)}`, ...c.segs.map((seg) => `${seg.length === 2 ? "l" : "b"} ${pair(seg)}`)].join(" ")).join(" ");
+};
 
 /** The hook text's ASS style; `colour` overrides text and outline colour (white, for measuring). */
 function openingStyle(name: string, o: ClipDesign["opening"], W: number, sizeScale: number, colour?: string) {
@@ -309,50 +323,68 @@ function openingStyle(name: string, o: ClipDesign["opening"], W: number, sizeSca
 }
 
 /**
- * The opening hook's style and its positioned, animated lines: a rounded box drawn under the text when it has one,
- * then the text. Wrapping is off (\q2): the lines were broken in layoutOpening(), so the pop entrance, which scales the
- * text, cannot re-wrap it away from its box. The editor preview mirrors the look and the entrances (openingTextStyle in
- * apps/web/lib/design.ts, the opening-* animations in apps/web/app/globals.css) — keep them in sync.
+ * The opening hook's style and its positioned, animated events: the layers of its frame (frames.ts) when it has a box,
+ * then one event per line of text. Wrapping is off (\q2): the lines were broken in layoutOpening(), so the pop entrance,
+ * which scales the text, cannot re-wrap it away from its box. Every event enters from the same centre (the hook's
+ * position), so the pieces scale and slide as one. The editor preview draws the same frame geometry and mirrors the text
+ * look and the entrances (OpeningText in apps/web/components, the opening-* animations in apps/web/app/globals.css) —
+ * keep them in sync.
  */
 function openingAss(name: string, o: ClipDesign["opening"], W: number, H: number, opening: OpeningText, sizeScale: number) {
   const k = W / 1080;
   const ms = Math.round(o.duration * 1000);
-  const entrance = (x: number, y: number) =>
-    ({
-      pop: `\\pos(${x},${y})\\fad(120,220)\\fscx70\\fscy70\\t(0,180,\\fscx106\\fscy106)\\t(180,280,\\fscx100\\fscy100)\\t(${Math.max(300, ms - 300)},${ms},\\fscx92\\fscy92)`,
+  const [gx, gy] = [Math.round(W / 2), Math.round(o.y * H)];
+  /** Where a piece centred on (x, y) enters from: pop grows everything out of the hook's centre. */
+  const entrance = (x: number, y: number) => {
+    const from = (v: number, centre: number) => Math.round(centre + (v - centre) * 0.7);
+    return {
+      pop: `\\move(${from(x, gx)},${from(y, gy)},${x},${y},0,180)\\fad(120,220)\\fscx70\\fscy70\\t(0,180,\\fscx106\\fscy106)\\t(180,280,\\fscx100\\fscy100)\\t(${Math.max(300, ms - 300)},${ms},\\fscx92\\fscy92)`,
       fade: `\\pos(${x},${y})\\fad(300,220)`,
       slide: `\\move(${x},${y + Math.round(120 * k)},${x},${y},0,300)\\fad(200,220)`,
       none: `\\pos(${x},${y})\\fad(0,220)`,
-    })[o.animation];
-  const text = `{\\an5\\q2${entrance(Math.round(W / 2), Math.round(o.y * H))}}${opening.text}`;
+    }[o.animation];
+  };
+  const centres = openingLineCentres(o, W, H, sizeScale, opening.lines.length);
+  const text = opening.lines.map((line, i) => `{\\an5\\q2${entrance(gx, centres[i])}}${line}`);
   const textStyle = openingStyle(name, o, W, sizeScale);
-  const b = o.box ? opening.box : null;
-  if (!b) return { style: textStyle, lines: [text] };
+  const ink = o.box ? opening.ink : null;
+  if (!ink) return { style: textStyle, lines: text };
 
   const pad = OPENING_PADDING * k * sizeScale;
-  const w = b.x2 - b.x1 + 2 * pad;
-  const h = b.y2 - b.y1 + 2 * pad;
-  const r = Math.min(o.boxRadius * k * sizeScale, w / 2, h / 2);
-  const centre = entrance(Math.round((b.x1 + b.x2) / 2), Math.round((b.y1 + b.y2) / 2));
-  const box = `{\\an5${centre}\\bord0\\shad0\\1c&H${assBgr(o.bgColor)}&\\1a&H${assAlpha(1 - o.boxOpacity)}&\\p1}${roundedRect(w, h, r)}`;
-  return { style: textStyle, lines: [box, text] };
+  // As wide as the inked text and as tall as its lines (the preview's CSS line boxes), centred on the ink.
+  const w = ink.x2 - ink.x1 + 2 * pad;
+  const h = opening.lines.length * OPENING_LINE_HEIGHT * o.size * k * sizeScale + 2 * pad;
+  const cx = Math.round((ink.x1 + ink.x2) / 2);
+  const cy = Math.round((ink.y1 + ink.y2) / 2);
+  const layers = frameLayers(o.frame, { w, h, radius: o.boxRadius * k * sizeScale, colour: o.bgColor, opacity: o.boxOpacity }, k * sizeScale);
+  // libass centres each drawing (\an5) on its own bounds, so a layer sits at the box centre plus its bounds' offset.
+  const layer = (l: FrameLayer) => {
+    const lb = layerBounds(l);
+    const at = entrance(cx + Math.round((lb.x1 + lb.x2 - w) / 2), cy + Math.round((lb.y1 + lb.y2 - h) / 2));
+    const blur = l.blur ? `\\blur${Math.round(l.blur)}` : "";
+    return `{\\an5${at}\\bord0\\shad0${blur}\\1c&H${assBgr(l.colour)}&\\1a&H${assAlpha(1 - l.opacity)}&\\p1}${assDrawing(l.contours, lb.x1, lb.y1)}`;
+  };
+  return { style: textStyle, lines: [...layers.map(layer), ...text] };
 }
 
 /**
- * Where libass draws each of `texts` in the hook's style and position: one frame per text, white on black and standing
- * still, read back with ffmpeg's bbox filter (null = nothing drawn). Measuring with libass itself matches the render
- * exactly — fonts, synthetic bold and all.
+ * Where libass draws each of `frames` (the lines of a text, laid out as openingAss() does) in the hook's style: one
+ * video frame each, white on black and standing still, read back with ffmpeg's bbox filter (null = nothing drawn).
+ * Measuring with libass itself matches the render exactly — fonts, synthetic bold and all.
  */
-async function measureOpening(o: ClipDesign["opening"], W: number, H: number, sizeScale: number, texts: string[], work: string): Promise<(TextBox | null)[]> {
+async function measureOpening(o: ClipDesign["opening"], W: number, H: number, sizeScale: number, frames: string[][], work: string): Promise<(TextBox | null)[]> {
   const fps = 10;
   const file = path.join(work, "opening-measure.ass");
-  const at = `\\an5\\q2\\pos(${Math.round(W / 2)},${Math.round(o.y * H)})`;
-  const events = texts.map((t, i) => `Dialogue: 0,${assTime((i - 0.4) / fps)},${assTime((i + 0.4) / fps)},Measure,,0,0,0,,{${at}}${t}`);
+  const events = frames.flatMap((lines, i) =>
+    openingLineCentres(o, W, H, sizeScale, lines.length).map(
+      (y, n) => `Dialogue: 0,${assTime((i - 0.4) / fps)},${assTime((i + 0.4) / fps)},Measure,,0,0,0,,{\\an5\\q2\\pos(${Math.round(W / 2)},${y})}${lines[n]}`,
+    ),
+  );
   fs.writeFileSync(file, assHeader(W, H, [openingStyle("Measure", o, W, sizeScale, "#ffffff")]) + events.join("\n") + "\n");
   const { stderr } = await run(config.bin.ffmpeg, [
-    "-hide_banner", "-f", "lavfi", "-i", `color=c=black:s=${W}x${H}:r=${fps}`, "-vf", `${subtitlesFilter(file)},bbox`, "-frames:v", String(texts.length), "-f", "null", "-",
+    "-hide_banner", "-f", "lavfi", "-i", `color=c=black:s=${W}x${H}:r=${fps}`, "-vf", `${subtitlesFilter(file)},bbox`, "-frames:v", String(frames.length), "-f", "null", "-",
   ]);
-  const boxes: (TextBox | null)[] = texts.map(() => null);
+  const boxes: (TextBox | null)[] = frames.map(() => null);
   for (const m of stderr.matchAll(/n:(\d+) .*?x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)/g)) {
     boxes[Number(m[1])] = { x1: Number(m[2]), x2: Number(m[3]), y1: Number(m[4]), y2: Number(m[5]) };
   }
@@ -362,18 +394,18 @@ async function measureOpening(o: ClipDesign["opening"], W: number, H: number, si
 /**
  * The hook text of a render (own text, else the AI hook, else the title) broken into lines by the measured width of
  * every word: as few lines as fit between the margins (and inside the box), made as even as possible — like libass's
- * own smart wrapping. With a box, the result is then measured where it lands.
+ * own smart wrapping. With a box, the lines are then measured where they land.
  */
 async function layoutOpening(j: RenderJob, d: ClipDesign, W: number, H: number, sizeScale: number, work: string): Promise<OpeningText> {
   const o = d.opening;
   const raw = o.text || j.hook || j.title;
   const paragraphs = (o.uppercase ? raw.toUpperCase() : raw).split(/\r?\n/).map((p) => esc(p).split(/\s+/).filter(Boolean));
   const words = [...new Set(paragraphs.flat())];
-  const [x, xx, ...sizes] = await measureOpening(o, W, H, sizeScale, ["x", "x x", ...words], work);
+  const [x, xx, ...sizes] = await measureOpening(o, W, H, sizeScale, [["x"], ["x x"], ...words.map((w) => [w])], work);
   const width = (b: TextBox | null | undefined) => (b ? b.x2 - b.x1 + 1 : 0);
   const space = Math.max(0, width(xx) - 2 * width(x));
   const wordWidth = new Map(words.map((w, i) => [w, width(sizes[i])]));
-  const max = W - 2 * ASS_MARGIN - (o.box ? 2 * OPENING_PADDING * (W / 1080) * sizeScale : 0);
+  const max = W - 2 * ASS_MARGIN - (o.box ? 2 * (OPENING_PADDING + frameReach(o.frame)) * (W / 1080) * sizeScale : 0);
 
   /** Greedy breaks: each line takes words while it stays within `limit` (a single wider word gets a line of its own). */
   const breakLines = (para: string[], limit: number) => {
@@ -404,8 +436,7 @@ async function layoutOpening(j: RenderJob, d: ClipDesign, W: number, H: number, 
     }
     return breakLines(para, hi).map((line) => line.join(" "));
   });
-  const text = lines.join("\\N");
-  return { text, box: o.box && text ? (await measureOpening(o, W, H, sizeScale, [text], work))[0] : null };
+  return { lines, ink: o.box && lines.length ? (await measureOpening(o, W, H, sizeScale, [lines], work))[0] : null };
 }
 
 function buildCardAss(d: ClipDesign, W: number, H: number, opening: OpeningText) {
@@ -457,6 +488,9 @@ const VOICE_DELAY = 0.2;
 function openingLength(d: ClipDesign, voice: { duration: number } | null) {
   return Math.max(d.opening.duration, voice ? voice.duration + VOICE_DELAY + 0.4 : 0);
 }
+
+/** One second in, a hook is fully on screen: every entrance is over by 0.3 s, and it leaves only at the end of its hold. */
+const HOOK_COVER_SEC = 1;
 
 // ───────────────────────────── Main render ─────────────────────────────
 
@@ -510,6 +544,8 @@ export async function renderClip(j: RenderJob) {
     /** Seconds the first frame is held before the clip plays. */
     const pause = opening === "freeze-frame" ? hold : 0;
     const duration = timeline.duration + pause;
+    /** The rendered second used as the clip's cover: its hook, when the video opens with one. */
+    const coverSec = inMain || opening === "hook-card" ? Math.min(HOOK_COVER_SEC, openingLength(d, voice) / 2) : defaultCoverSec(duration);
 
     // Inputs
     const inputs: string[] = ["-ss", j.start.toFixed(3), "-t", sourceDuration.toFixed(3), "-i", source];
@@ -641,7 +677,7 @@ export async function renderClip(j: RenderJob) {
         },
       },
     );
-    if (mainOut === j.output) return { width: W, height: H };
+    if (mainOut === j.output) return { width: W, height: H, coverSec };
 
     // Intro part (card or user intro video), then concat.
     const intro = path.join(work, "intro.mp4");
@@ -655,7 +691,7 @@ export async function renderClip(j: RenderJob) {
     const list = path.join(work, "concat.txt");
     fs.writeFileSync(list, `file ${quotePath(intro)}\nfile ${quotePath(mainOut)}\n`);
     await run(config.bin.ffmpeg, ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", j.output]);
-    return { width: W, height: H };
+    return { width: W, height: H, coverSec };
   } finally {
     removeQuiet(work);
   }

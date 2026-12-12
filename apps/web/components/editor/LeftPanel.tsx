@@ -20,9 +20,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import useSWR, { mutate as revalidate } from "swr";
-import type { Clip, ProjectDetail, Segment, WorkspaceDetail } from "@/lib/api";
-import { api, fetcher, mainTranscript } from "@/lib/api";
+import { mutate as revalidate } from "swr";
+import type { Clip, ProjectDetail, Segment } from "@/lib/api";
+import { api, mainTranscript } from "@/lib/api";
+import { useAiMode } from "@/lib/aiMode";
 import { suggestCredits } from "@/lib/credits";
 import { dur, tc } from "@/lib/time";
 import { Badge, Button, cn, Empty, Field, Input, Modal, Progress, Segmented, Textarea, Toggle, toast } from "../ui";
@@ -240,16 +241,9 @@ function AiPanel({ data, reload }: { data: ProjectDetail; reload: () => void }) 
   const lastFailed = data.runs[0]?.status === "failed" ? data.runs[0] : null;
   const suggestions = data.clips.filter((c) => c.origin === "ai" && c.status === "suggested").sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   const ready = data.project.status === "ready";
-  const { data: ws } = useSWR<WorkspaceDetail>(`/api/workspaces/${data.project.workspaceId}`, fetcher);
-  // Same rule as the API: the plan decides which AI the workspace setting can actually use.
-  const mode = !ws
-    ? null
-    : ws.workspace.aiMode === "byok" && ws.ai.byokAllowed
-      ? "byok"
-      : ws.workspace.aiTier === "premium" && ws.ai.premiumAllowed
-        ? "premium"
-        : "standard";
-  const cost = mode && ws?.ai.billing ? suggestCredits(mode, data.project.durationSec ?? 0, count) : 0;
+  const ai = useAiMode(data.project.workspaceId);
+  const mode = ai?.mode;
+  const cost = ai?.billing ? suggestCredits(ai.mode, data.project.durationSec ?? 0, count) : 0;
 
   async function run() {
     setBusy(true);
@@ -331,7 +325,7 @@ function AiPanel({ data, reload }: { data: ProjectDetail; reload: () => void }) 
             {mode === "byok"
               ? "Memakai API key workspace (tanpa kredit)"
               : `AI ${mode === "premium" ? "Premium" : "Standar"} · ${cost ? `${cost} kredit` : "gratis"}`}
-            {autoRender && ws?.ai.billing ? " + render 1 kredit/30 dtk per clip" : ""}
+            {autoRender && ai?.billing ? " + render 1 kredit/30 dtk per clip" : ""}
           </p>
         )}
         {!ready && <p className="text-center text-[11px] text-muted">Tersedia setelah transkrip selesai.</p>}

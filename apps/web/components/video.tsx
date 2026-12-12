@@ -2,12 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ComponentType } from "react";
-import { Film, Images, Link2, ListOrdered, RotateCw, Tv, UploadCloud } from "lucide-react";
-import { importVideo, IMPORT_LANGUAGES, openClipProject, retryProject, type ImportLanguage, type Project, type ProjectSource } from "@/lib/api";
+import { Film, Images, Link2, ListOrdered, RotateCw, Sparkles, Tv, UploadCloud } from "lucide-react";
+import { importVideo, IMPORT_LANGUAGES, isWorking, projectThumb, openClipProject, retryProject, type ImportLanguage, type Project, type ProjectSource } from "@/lib/api";
 import { useVideos } from "@/lib/videos";
 import { dur } from "@/lib/time";
 import { Youtube } from "./icons";
-import type { CardAction, CardData, Tone } from "./MediaCard";
+import { cardTag, type CardAction, type CardData, type Tone } from "./MediaCard";
 import { Badge, Button, cn, Field, Input, Modal, Progress, Segmented, Spinner, toast } from "./ui";
 
 export const VIDEO_STATUS: Record<Project["status"], { label: string; tone: Tone }> = {
@@ -19,33 +19,27 @@ export const VIDEO_STATUS: Record<Project["status"], { label: string; tone: Tone
   failed: { label: "Gagal", tone: "bad" },
 };
 
-const SOURCE_ICONS: Record<ProjectSource, ComponentType<{ className?: string }>> = { upload: UploadCloud, youtube: Youtube, series: Tv, compilation: ListOrdered };
+const SOURCE_ICONS: Record<ProjectSource, ComponentType<{ className?: string }>> = { upload: UploadCloud, youtube: Youtube, series: Tv, compilation: ListOrdered, prompt: Sparkles };
 
 /** What every card of a Gallery video shows, wherever it is listed. */
 export function videoCardBase(v: Project): Omit<CardData, "open" | "meta" | "actions"> {
-  const Icon = SOURCE_ICONS[v.sourceType];
   return {
     key: v.id,
     createdAt: v.createdAt,
-    thumb: v.hasThumbnail ? `/api/projects/${v.id}/thumb` : null,
+    thumb: v.hasThumbnail ? projectThumb(v.id) : null,
     icon: Film,
-    tag: (
-      <>
-        <Icon className="size-3" />
-        {v.language === "auto" ? "AUTO" : v.language.toUpperCase()}
-      </>
-    ),
+    tag: cardTag(SOURCE_ICONS[v.sourceType], v.language === "auto" ? "AUTO" : v.language.toUpperCase()),
     title: v.title,
     status: VIDEO_STATUS[v.status],
-    progress: v.status === "ready" || v.status === "failed" ? null : { value: v.progress, stage: v.stage, tone: v.status === "transcribing" ? "ai" : "accent" },
+    progress: !isWorking(v.status) ? null : { value: v.progress, stage: v.stage, tone: v.status === "transcribing" ? "ai" : "accent" },
     error: v.status === "failed" ? v.error : null,
   };
 }
 
 /** "Coba lagi" for a video whose import failed; none otherwise. */
-export function retryActions(v: Project, reload: () => unknown): CardAction[] {
-  if (v.status !== "failed") return [];
-  return [{ label: "Coba lagi", icon: <RotateCw className="size-3.5" />, run: () => retryProject(v.id).catch(toast.error).then(reload) }];
+export function retryActions(project: Pick<Project, "id" | "status">, reload: () => unknown, label = "Coba lagi"): CardAction[] {
+  if (project.status !== "failed") return [];
+  return [{ label, icon: <RotateCw className="size-3.5" />, run: () => retryProject(project.id).catch(toast.error).then(reload) }];
 }
 
 /** Gallery videos that can still become a clip project. */
@@ -150,7 +144,7 @@ export function ImportVideoModal({
                   className="flex w-full items-center gap-3 rounded-md p-1.5 text-left hover:bg-panel-2 disabled:opacity-50"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {v.hasThumbnail && <img src={`/api/projects/${v.id}/thumb`} alt="" className="h-9 w-16 shrink-0 rounded object-cover" />}
+                  {v.hasThumbnail && <img src={projectThumb(v.id)} alt="" className="h-9 w-16 shrink-0 rounded object-cover" />}
                   <span className="min-w-0 flex-1 truncate text-sm">{v.title}</span>
                   {v.status !== "ready" ? <Badge tone="warn">Diproses</Badge> : v.durationSec !== null && <span className="text-xs text-muted">{dur(v.durationSec)}</span>}
                 </button>

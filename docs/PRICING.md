@@ -21,6 +21,7 @@ Every rate below was checked against its worst case so no single action loses mo
 | Render / re-render | 1 / 30 s of output | ≈ $0.00225 vs $0.004 |
 | AI series character sheet (Nano Banana, one 1K image) | ceil($0.0336 / $0.004) = 9 | pass-through: the provider's price |
 | AI series shot video (Gemini Omni Flash, with sound) | ceil((price/s × seconds + $0.002 per reference image) / $0.004); draft 360p ≈ $0.023/s, final 720p $0.07/s. An 8 s final shot with one character = 141 | pass-through: the provider's price |
+| Video from a prompt (Gemini Omni Flash, final 720p, no reference image) | ceil($0.07/s × seconds / $0.004); a 10 s video = 175 | pass-through: the provider's price |
 | Assembly of an AI series episode or a compilation (ffmpeg scale + concat + overlay) | 1 / 30 s of output | ≈ a clip render |
 | Compilation moment picking (all source transcripts in one call, sharing one transcript budget) | the AI suggestions rate for the sources' total duration and the moment count; 0 with BYOK | as AI suggestions |
 | Render with filler removal (word-level whisper of the clip) | + 1 / minute of clip | ≈ $0.004 / min vs $0.004 |

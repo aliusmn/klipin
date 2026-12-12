@@ -6,9 +6,10 @@ Facebook and Instagram share **one Meta app**.
 |---|---|---|
 | Posts to | a **Facebook Page** (not a personal profile) | an Instagram **Business/Creator** account linked to a Facebook Page |
 | Redirect URI | `${PUBLIC_URL}/api/integrations/facebook/callback` | `${PUBLIC_URL}/api/integrations/instagram/callback` |
-| Permissions | `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `read_insights` | `pages_show_list`, `pages_read_engagement`, `business_management`, `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights` |
+| Permissions | `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`, `pages_read_user_content`, `read_insights` | `pages_show_list`, `pages_read_engagement`, `business_management`, `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights` |
 | API posting limit | 30 Reels per Page per 24 hours | 100 posts per account per 24 hours (some Meta pages still say 50) |
 | Notes | Reels are 3–90 seconds. "Privat" (private) is saved as a **draft**. | Reels are **always public**. |
+| Thumbnail | The clip's cover frame is uploaded as the Reel's thumbnail (`POST /{video-id}/thumbnails`), which needs `pages_manage_engagement` and `pages_read_user_content`. | The cover frame is picked with `thumb_offset`. |
 
 Env: `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, `FACEBOOK_GRAPH_VERSION` (default `v21.0`).
 
@@ -46,8 +47,9 @@ app, the account must be reconnected.
 ### 4. Add permissions to the use cases
 
 - **Use cases → Manage everything on your Page → Customize → Permissions and features:** click **Add** on
-  `pages_manage_posts`, `pages_read_engagement` and `read_insights` (`pages_show_list`, `business_management` and
-  `public_profile` are already there). Every Klipin scope must be added here, or the login dialog rejects it as invalid.
+  `pages_manage_posts`, `pages_read_engagement`, `pages_manage_engagement`, `pages_read_user_content` and
+  `read_insights` (`pages_show_list`, `business_management` and `public_profile` are already there). Every Klipin
+  scope must be added here, or the login dialog rejects it as invalid.
 - **Use cases → Manage messaging & content on Instagram → Customize → API setup with Facebook login:** after connecting
   a Business Portfolio, add `instagram_basic`, `instagram_content_publish` and `instagram_manage_insights`.
 

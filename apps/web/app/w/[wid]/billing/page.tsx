@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { Check, Clipboard, Coins, CreditCard, Gift, History, Receipt, Users, Zap } from "lucide-react";
 import { api, fetcher, type Billing, type PaymentRow, type Referral } from "@/lib/api";
@@ -45,22 +45,29 @@ function BillingView() {
   const [seats, setSeats] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const synced = useRef(false);
+  const [checking, setChecking] = useState<string | null>(null);
+
+  /** Ask Midtrans for an order's status, apply it, and tell the user the outcome. */
+  const syncPayment = useCallback(
+    (order: string) =>
+      api<{ payment: PaymentRow }>(`/api/workspaces/${wid}/billing/payments/${order}/sync`, { method: "POST" })
+        .then(({ payment }) => {
+          if (payment.status === "paid") toast.ok(payment.kind === "topup" ? `${credits(payment.credits)} masuk ke workspace` : "Pembayaran berhasil, plan aktif");
+          else if (payment.status === "pending") toast.info("Pembayaran belum selesai di Midtrans. Cek lagi setelah kamu membayar.");
+          else toast.error(`Pembayaran ${STATUS_LABEL[payment.status].toLowerCase()}`);
+          mutate();
+        })
+        .catch(toast.error),
+    [wid, mutate],
+  );
 
   // Back from the Midtrans payment page: confirm the status (also works locally, where webhooks can't reach us).
   useEffect(() => {
     const order = params.get("order");
     if (!order || synced.current) return;
     synced.current = true;
-    api<{ payment: PaymentRow }>(`/api/workspaces/${wid}/billing/payments/${order}/sync`, { method: "POST" })
-      .then(({ payment }) => {
-        if (payment.status === "paid") toast.ok(payment.kind === "topup" ? `${credits(payment.credits)} masuk ke workspace` : "Pembayaran berhasil, plan aktif");
-        else if (payment.status === "pending") toast.info("Pembayaran belum selesai. Status diperbarui otomatis setelah kamu membayar.");
-        else toast.error(`Pembayaran ${STATUS_LABEL[payment.status].toLowerCase()}`);
-        mutate();
-      })
-      .catch(toast.error)
-      .finally(() => router.replace(`/w/${wid}/billing`));
-  }, [params, wid, router, mutate]);
+    syncPayment(order).finally(() => router.replace(`/w/${wid}/billing`));
+  }, [params, wid, router, syncPayment]);
 
   useEffect(() => {
     if (data) setSeats(data.plan.extraSeats);
@@ -268,13 +275,27 @@ function BillingView() {
             <PaymentList
               rows={data.payments}
               action={(p) =>
-                p.status === "pending" &&
-                p.redirectUrl && (
-                  <a href={p.redirectUrl}>
-                    <Button size="xs" variant="outline">
-                      Lanjut bayar
+                p.status === "pending" && (
+                  <div className="flex gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      loading={checking === p.orderId}
+                      onClick={() => {
+                        setChecking(p.orderId);
+                        syncPayment(p.orderId).finally(() => setChecking(null));
+                      }}
+                    >
+                      Cek status
                     </Button>
-                  </a>
+                    {p.redirectUrl && (
+                      <a href={p.redirectUrl}>
+                        <Button size="xs" variant="outline">
+                          Lanjut bayar
+                        </Button>
+                      </a>
+                    )}
+                  </div>
                 )
               }
             />

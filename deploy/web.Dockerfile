@@ -5,6 +5,8 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN npm ci --workspace apps/web --include-workspace-root
 COPY apps/web apps/web
+# Frame geometry shared with the renderer (the "@shared/frames" path in apps/web/tsconfig.json).
+COPY apps/api/src/lib/frames.ts apps/api/src/lib/frames.ts
 ARG API_URL=http://api:4000
 # Public site URL baked into the landing page's canonical/OG tags, robots.txt and sitemap.xml.
 ARG SITE_URL=http://localhost:3000

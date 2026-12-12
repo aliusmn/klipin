@@ -119,8 +119,8 @@ export type ChargeInput = {
   workspaceId: string;
   userId: string | null;
   amount: number;
-  reason: "import" | "whisper" | "suggest" | "render" | "publish_meta" | "translate" | "episode_write" | "narration_write" | "character_sheet" | "shot_video" | "assemble";
-  refType?: "project" | "clip" | "run" | "series_character" | "episode" | "episode_shot" | "compilation";
+  reason: "import" | "whisper" | "suggest" | "render" | "publish_meta" | "translate" | "episode_write" | "narration_write" | "character_sheet" | "shot_video" | "prompt_video" | "assemble";
+  refType?: "project" | "clip" | "run" | "series_character" | "episode" | "episode_shot" | "compilation" | "prompt_video";
   refId?: string;
   meta?: Record<string, unknown>;
 };

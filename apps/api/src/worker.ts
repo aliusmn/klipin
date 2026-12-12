@@ -4,10 +4,11 @@ import { Worker, type Job } from "bullmq";
 import { eq } from "drizzle-orm";
 import { config } from "./config.js";
 import { db, schema } from "./db/index.js";
-import type { Segment } from "./db/schema.js";
+import { FINISHED_STATUSES, type Segment } from "./db/schema.js";
 import { QUEUE_HEAVY, QUEUE_LIGHT, redisConnection, type JobData } from "./lib/queue.js";
 import { ensureDir, exists, paths, removeQuiet } from "./lib/storage.js";
 import {
+  defaultCoverSec,
   extractAudio,
   makeThumbnail,
   normaliseSource,
@@ -35,6 +36,7 @@ import { postDescription } from "./lib/sourceCredit.js";
 import { analyzeCompilationJob, sourceSettled, assembleCompilationJob } from "./lib/compilations.js";
 import { isCompilationMoment } from "./lib/clipScope.js";
 import { assembleEpisodeJob, characterSheetJob, shotVideoJob, writeEpisodeJob } from "./lib/series.js";
+import { promptVideoJob } from "./lib/promptVideos.js";
 import { enqueue } from "./lib/queue.js";
 import { and, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 
@@ -324,7 +326,7 @@ async function render(clipId: string, chargeId: string | null | undefined) {
     const out = paths.clip(clipId);
     const tmpOut = `${out}.part.mp4`;
     const prog = progressWriter((p) => setClip({ progress: p }));
-    await renderClip({
+    const { coverSec } = await renderClip({
       clipId,
       projectId: project.id,
       srcWidth: project.width ?? 1920,
@@ -349,8 +351,8 @@ async function render(clipId: string, chargeId: string | null | undefined) {
       },
     });
     fs.renameSync(tmpOut, out);
-    await makeThumbnail(out, paths.clipThumb(clipId), Math.min(2.5, (clip.endSec - clip.startSec) / 2)).catch(() => {});
-    await setClip({ status: "rendered", progress: 100, renderedAt: new Date(), outputBytes: fs.statSync(out).size, fileExpiredAt: null });
+    await makeThumbnail(out, paths.clipThumb(clipId), coverSec).catch(() => {});
+    await setClip({ status: "rendered", progress: 100, coverSec, renderedAt: new Date(), outputBytes: fs.statSync(out).size, fileExpiredAt: null });
 
     // Auto-queue into posting schedules that ask for it (only once per clip). A watched channel's clips are posted
     // by its watch instead (see settleChannelVideo), and a compilation's moments only as part of the compilation.
@@ -402,6 +404,7 @@ async function publish(publicationId: string, job: Job) {
   if (!pub || pub.status === "published") return;
   const setPub = (patch: Partial<typeof schema.publications.$inferInsert>) =>
     db.update(schema.publications).set({ ...patch, updatedAt: new Date() }).where(eq(schema.publications.id, publicationId));
+  const coverFile = path.join(ensureDir(paths.tmp()), `${publicationId}.cover.jpg`);
 
   try {
     if (pub.method === "manual" || !pub.socialAccountId) return;
@@ -409,9 +412,16 @@ async function publish(publicationId: string, job: Job) {
     if (!acc) throw new Error("Akun sosial media sudah diputus");
     const file = paths.clip(pub.clipId);
     if (!exists(file)) throw new Error("File clip belum dirender");
+    const [clip] = await db
+      .select({ coverSec: schema.clips.coverSec, startSec: schema.clips.startSec, endSec: schema.clips.endSec })
+      .from(schema.clips)
+      .where(eq(schema.clips.id, pub.clipId));
+    // Clips rendered before covers were recorded fall back to the default moment.
+    const coverAt = clip.coverSec ?? defaultCoverSec(clip.endSec - clip.startSec);
+    await makeThumbnail(file, coverFile, coverAt, null);
 
     const accessToken = await accessTokenFor(acc);
-    await setPub({ status: "uploading", error: null });
+    await setPub({ status: "uploading", error: null, warning: null });
     const input = {
       file,
       title: pub.title,
@@ -421,18 +431,21 @@ async function publish(publicationId: string, job: Job) {
       language: await clipLanguage(pub.clipId),
       accessToken,
       externalId: acc.externalId,
+      cover: { file: coverFile, atSec: coverAt },
       onStatus: async (s: "uploading" | "processing") => {
         await setPub({ status: s });
       },
     };
     const result = await PUBLISHERS[acc.platform](input);
-    await setPub({ status: "published", externalId: result.externalId, url: result.url });
-    log(`publication ${publicationId}: published to ${acc.platform} → ${result.url}`);
+    await setPub({ status: "published", externalId: result.externalId, url: result.url, warning: result.warning ?? null });
+    log(`publication ${publicationId}: published to ${acc.platform} → ${result.url}${result.warning ? ` (${result.warning})` : ""}`);
   } catch (err) {
     const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     await setPub({ status: lastAttempt ? "failed" : "queued", error: (err as Error).message.slice(0, 1000) });
     if (lastAttempt) await notifySafely(notifyPublishFailed(publicationId), "publish failed");
     throw err;
+  } finally {
+    removeQuiet(coverFile);
   }
 }
 
@@ -478,6 +491,8 @@ async function handle(job: Job<JobData>) {
       return shotVideoJob(d.shotId, d.quality, d.chargeId);
     case "episode-assemble":
       return assembleEpisodeJob(d.episodeId, d.chargeId);
+    case "prompt-video":
+      return promptVideoJob(d.promptVideoId, d.chargeId);
     case "compilation-analyze":
       return analyzeCompilationJob(d.compilationId);
     case "compilation-assemble":
@@ -565,7 +580,7 @@ async function enforceRetention() {
         and(
           eq(schema.workspaces.plan, plan.id),
           isNull(schema.projects.sourceExpiredAt),
-          inArray(schema.projects.status, ["ready", "failed"]),
+          inArray(schema.projects.status, FINISHED_STATUSES),
           lt(schema.projects.createdAt, new Date(Date.now() - plan.keepSourceDays * day)),
         ),
       )

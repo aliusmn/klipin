@@ -202,6 +202,9 @@ export const characterSheetCredits = () => creditsFor(imageEngine.usdPerImage);
 export const shotVideoCredits = (durationSec: number, quality: VideoQuality, references: number) =>
   creditsFor(videoEngine.usdPerSecond[quality] * durationSec + videoEngine.usdPerReference * references);
 
+/** A video from the user's own prompt: one final-quality generation without reference images. */
+export const promptVideoCredits = (durationSec: number) => shotVideoCredits(durationSec, "final", 0);
+
 /**
  * Joining an episode's shots into one video: an ffmpeg re-encode like a render, 1 credit per started 30 seconds. The
  * narration's text-to-speech is free.

@@ -3,19 +3,20 @@
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
 import { useState, type ComponentType } from "react";
-import { Clapperboard, Film, ListOrdered, Plus, Trash2, Tv } from "lucide-react";
-import { api, fetcher, type CompilationSummary, type SeriesSummary } from "@/lib/api";
+import { Clapperboard, Film, ListOrdered, Plus, Sparkles, Trash2, Tv } from "lucide-react";
+import { api, compilationHref, fetcher, isWorking, projectThumb, type CompilationSummary, type PromptVideo, type PromptVideoRules, type SeriesSummary } from "@/lib/api";
 import { useVideos } from "@/lib/videos";
 import { dur } from "@/lib/time";
 import { Shell } from "@/components/Shell";
-import { CardGrid, type CardData } from "@/components/MediaCard";
+import { cardTag, CardGrid, type CardAction, type CardData } from "@/components/MediaCard";
 import { ImportVideoModal, retryActions, videoCardBase } from "@/components/video";
 import { COMPILATION_STATUS, CompilationFormModal } from "@/components/compilation";
+import { promptVideoStatus, PromptVideoFormModal } from "@/components/promptVideo";
 import { SeriesFormModal } from "@/components/series";
 import { Button, cn, Empty, Modal, Spinner, toast } from "@/components/ui";
 
 /** The work a project is: chosen when creating it, and the filter of the list. Videos themselves live in the Gallery. */
-type Kind = "video" | "compilation" | "series";
+type Kind = "video" | "compilation" | "series" | "prompt";
 
 const KINDS: Record<Kind, { label: string; filter: string; icon: ComponentType<{ className?: string }>; desc: string }> = {
   video: {
@@ -31,8 +32,26 @@ const KINDS: Record<Kind, { label: string; filter: string; icon: ComponentType<{
     desc: "Gabungkan momen terbaik dari beberapa video (baru atau dari galeri) jadi satu short bernomor, misalnya \"5 Momen Lucu\".",
   },
   series: { label: "Serial AI", filter: "Serial", icon: Tv, desc: "Cerita bersambung dari nol dengan tokoh AI yang sama di setiap episode." },
+  prompt: {
+    label: "Video dari prompt",
+    filter: "Prompt",
+    icon: Sparkles,
+    desc: "Tulis prompt, AI membuat satu video pendek yang langsung bisa diposting dengan caption, tag dan watermark.",
+  },
 };
-const KIND_ORDER: Kind[] = ["video", "compilation", "series"];
+const KIND_ORDER: Kind[] = ["video", "compilation", "series", "prompt"];
+
+/** A card's delete action: asks `question` first, then deletes `url` and reloads the list. */
+const deleteAction = (label: string, url: string, question: string, reload: () => unknown): CardAction => ({
+  label,
+  icon: <Trash2 className="size-3.5" />,
+  danger: true,
+  run: async () => {
+    if (!confirm(question)) return;
+    await api(url, { method: "DELETE" }).catch(toast.error);
+    reload();
+  },
+});
 
 export default function ProjectsPage() {
   const { wid } = useParams<{ wid: string }>();
@@ -45,13 +64,11 @@ export default function ProjectsPage() {
     refreshInterval: (d) => (d?.compilations.some((c) => ["waiting", "analyzing", "assembling"].includes(c.status)) ? 3000 : 0),
   });
   const series = useSWR<{ series: SeriesSummary[] }>(`/api/workspaces/${wid}/series`, fetcher);
-  const loaded = videos.videos && compilations.data && series.data;
+  const prompts = useSWR<{ promptVideos: PromptVideo[]; rules: PromptVideoRules }>(`/api/workspaces/${wid}/prompt-videos`, fetcher, {
+    refreshInterval: (d) => (d?.promptVideos.some((v) => isWorking(v.status)) ? 5000 : 0),
+  });
+  const loaded = videos.videos && compilations.data && series.data && prompts.data;
 
-  const remove = (url: string, question: string, reload: () => unknown) => async () => {
-    if (!confirm(question)) return;
-    await api(url, { method: "DELETE" }).catch(toast.error);
-    reload();
-  };
 
   const cards: (CardData & { kind: Kind })[] = [
     ...(videos.videos ?? [])
@@ -63,46 +80,34 @@ export default function ProjectsPage() {
         meta: [v.durationSec ? dur(v.durationSec) : null, v.status === "ready" ? `${v.clipCount ?? 0} clip` : null].filter(Boolean).join(" · ") || null,
         actions: [
           ...retryActions(v, videos.mutate),
-          {
-            label: "Hapus proyek",
-            icon: <Trash2 className="size-3.5" />,
-            danger: true,
-            run: remove(
-              `/api/projects/${v.id}/clip-project`,
-              `Hapus proyek klip "${v.title}" beserta semua clip-nya? Videonya tetap ada di Galeri.`,
-              videos.mutate,
-            ),
-          },
+          deleteAction(
+            "Hapus proyek",
+            `/api/projects/${v.id}/clip-project`,
+            `Hapus proyek klip "${v.title}" beserta semua clip-nya? Videonya tetap ada di Galeri.`,
+            videos.mutate,
+          ),
         ],
       })),
     ...(compilations.data?.compilations ?? []).map((c) => ({
       key: c.id,
       kind: "compilation" as const,
       createdAt: c.createdAt,
-      open: `/w/${wid}/compilations/${c.id}`,
-      thumb: c.projectId ? `/api/projects/${c.projectId}/thumb` : null,
+      open: compilationHref(wid, c.id),
+      thumb: c.projectId ? projectThumb(c.projectId) : null,
       icon: ListOrdered,
-      tag: (
-        <>
-          <ListOrdered className="size-3" /> {c.aspect}
-        </>
-      ),
+      tag: cardTag(ListOrdered, c.aspect),
       title: c.title,
       status: COMPILATION_STATUS[c.status],
       meta: `${c.moments} momen · ${c.sourceProjectIds.length} video`,
       progress: null,
       error: c.status === "failed" ? c.error : null,
       actions: [
-        {
-          label: "Hapus",
-          icon: <Trash2 className="size-3.5" />,
-          danger: true,
-          run: remove(
-            `/api/compilations/${c.id}`,
-            `Hapus kompilasi "${c.title}" beserta momen dan video gabungannya? Video sumbernya tetap ada di Galeri.`,
-            compilations.mutate,
-          ),
-        },
+        deleteAction(
+          "Hapus",
+          `/api/compilations/${c.id}`,
+          `Hapus kompilasi "${c.title}" beserta momen dan video gabungannya? Video sumbernya tetap ada di Galeri.`,
+          compilations.mutate,
+        ),
       ],
     })),
     ...(series.data?.series ?? []).map((s) => ({
@@ -110,25 +115,32 @@ export default function ProjectsPage() {
       kind: "series" as const,
       createdAt: s.createdAt,
       open: `/w/${wid}/series/${s.id}`,
-      thumb: s.coverProjectId ? `/api/projects/${s.coverProjectId}/thumb` : null,
+      thumb: s.coverProjectId ? projectThumb(s.coverProjectId) : null,
       icon: Tv,
-      tag: (
-        <>
-          <Tv className="size-3" /> {s.aspect}
-        </>
-      ),
+      tag: cardTag(Tv, s.aspect),
       title: s.title,
       status: { label: "Serial", tone: "neutral" as const },
       meta: `${s.episodes} episode · ${s.characters} tokoh`,
       progress: null,
       error: null,
+      actions: [deleteAction("Hapus", `/api/series/${s.id}`, `Hapus serial "${s.title}" beserta semua tokoh, episode dan videonya?`, series.mutate)],
+    })),
+    ...(prompts.data?.promptVideos ?? []).map((v) => ({
+      key: v.id,
+      kind: "prompt" as const,
+      createdAt: v.createdAt,
+      open: `/w/${wid}/p/${v.projectId}`,
+      thumb: v.status === "ready" ? projectThumb(v.projectId) : null,
+      icon: Sparkles,
+      tag: cardTag(Sparkles, v.aspect),
+      title: v.prompt,
+      status: promptVideoStatus(v.status),
+      meta: `${v.durationSec} detik`,
+      progress: null,
+      error: v.status === "failed" ? v.error : null,
       actions: [
-        {
-          label: "Hapus",
-          icon: <Trash2 className="size-3.5" />,
-          danger: true,
-          run: remove(`/api/series/${s.id}`, `Hapus serial "${s.title}" beserta semua tokoh, episode dan videonya?`, series.mutate),
-        },
+        ...retryActions({ id: v.projectId, status: v.status }, prompts.mutate, "Buat ulang"),
+        deleteAction("Hapus", `/api/prompt-videos/${v.id}`, "Hapus video dari prompt ini beserta clip-nya?", prompts.mutate),
       ],
     })),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -200,7 +212,20 @@ export default function ProjectsPage() {
       </Modal>
       <ImportVideoModal wid={wid} mode="project" open={creating === "video"} onClose={() => setCreating(null)} onImported={() => videos.mutate()} />
       {creating === "compilation" && (
-        <CompilationFormModal wid={wid} onClose={() => setCreating(null)} onCreated={(c) => router.push(`/w/${wid}/compilations/${c.id}`)} />
+        <CompilationFormModal wid={wid} onClose={() => setCreating(null)} onCreated={(c) => router.push(compilationHref(wid, c.id))} />
+      )}
+      {creating === "prompt" && prompts.data && (
+        <PromptVideoFormModal
+          rules={prompts.data.rules}
+          title="Video dari prompt"
+          submitLabel="Buat video"
+          postCredits={prompts.data.rules.postCredits}
+          onClose={() => setCreating(null)}
+          onSubmit={async (spec) => {
+            const { promptVideo } = await api<{ promptVideo: PromptVideo }>(`/api/workspaces/${wid}/prompt-videos`, { method: "POST", json: spec });
+            router.push(`/w/${wid}/p/${promptVideo.projectId}`);
+          }}
+        />
       )}
       {creating === "series" && <SeriesFormModal open wid={wid} onClose={() => setCreating(null)} onSaved={(s) => router.push(`/w/${wid}/series/${s.id}`)} />}
     </Shell>
@@ -209,7 +234,7 @@ export default function ProjectsPage() {
 
 function KindChoices({ onPick }: { onPick: (kind: Kind) => void }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
+    <div className="grid gap-3 sm:grid-cols-2">
       {KIND_ORDER.map((k) => {
         const { label, icon: Icon, desc } = KINDS[k];
         return (

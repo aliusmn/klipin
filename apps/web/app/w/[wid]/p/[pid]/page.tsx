@@ -2,17 +2,15 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import useSWR from "swr";
 import { AlertTriangle, ArrowLeft, RotateCw } from "lucide-react";
-import { api, fetcher, isAssembled, mainTranscript, originHref, retryProject, type Clip, type ProjectDetail, type ProjectSource } from "@/lib/api";
+import { api, compilationHref, fetcher, isAssembled, isWorking, originHref, retriesInPlace, retryProject, type Clip, type ProjectDetail, type ProjectSource } from "@/lib/api";
 import { tc } from "@/lib/time";
 import { Badge, Button, Logo, Progress, Spinner, ThemeToggle, toast } from "@/components/ui";
-import { Stage } from "@/components/editor/Stage";
-import { Timeline } from "@/components/editor/Timeline";
-import { LeftPanel } from "@/components/editor/LeftPanel";
-import { Inspector } from "@/components/editor/Inspector";
+import { ClipEditor } from "@/components/editor/ClipEditor";
 import { registerSaver, useEditor } from "@/components/editor/store";
+import { PostStudio } from "@/components/post/PostStudio";
 
 export default function EditorPage() {
   const { wid, pid } = useParams<{ wid: string; pid: string }>();
@@ -24,7 +22,7 @@ export default function EditorPage() {
     refreshInterval: (d) => {
       if (!d) return 0;
       const busy =
-        !["ready", "failed"].includes(d.project.status) ||
+        isWorking(d.project.status) ||
         d.clips.some((c) => c.status === "rendering") ||
         d.runs.some((r) => r.status === "queued" || r.status === "running") ||
         d.publications.some((p) => ["queued", "uploading", "processing"].includes(p.status));
@@ -32,16 +30,6 @@ export default function EditorPage() {
     },
   });
   const reload = useCallback(() => void mutate(), [mutate]);
-
-  // Select the clip the link points at once it is loaded, a single time per link.
-  const focused = useRef<string | null>(null);
-  useEffect(() => {
-    const clip = focusClip && focused.current !== focusClip ? data?.clips.find((c) => c.id === focusClip) : undefined;
-    if (!clip) return;
-    focused.current = focusClip;
-    useEditor.getState().setLeftTab("clips");
-    useEditor.getState().select(clip);
-  }, [focusClip, data]);
 
   // Persist draft edits of the selected clip.
   useEffect(() => {
@@ -55,7 +43,6 @@ export default function EditorPage() {
             endSec: c.endSec,
             caption: c.caption,
             hashtags: c.hashtags,
-            hook: c.hook,
             aspect: c.aspect,
             design: c.design,
           },
@@ -69,50 +56,6 @@ export default function EditorPage() {
 
   // Reset editor state when leaving
   useEffect(() => () => useEditor.setState({ selectedId: null, draft: null, markIn: null, markOut: null }), []);
-
-  // Keyboard shortcuts
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      const st = useEditor.getState();
-      if (e.code === "Space") {
-        e.preventDefault();
-        st.togglePlay();
-      } else if (e.key === "j") st.seek(st.currentTime - 5);
-      else if (e.key === "l") st.seek(st.currentTime + 5);
-      else if (e.key === "ArrowLeft") st.seek(st.currentTime - (e.shiftKey ? 1 : 1 / 30));
-      else if (e.key === "ArrowRight") st.seek(st.currentTime + (e.shiftKey ? 1 : 1 / 30));
-      else if (e.key === "i") st.setMarks(st.currentTime, st.markOut !== null && st.markOut > st.currentTime ? st.markOut : null);
-      else if (e.key === "o") st.setMarks(st.markIn !== null && st.markIn < st.currentTime ? st.markIn : null, st.currentTime);
-      else if (e.key === "Escape") {
-        st.select(null);
-        st.setMarks(null, null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const segments = useMemo(() => (data ? (mainTranscript(data)?.segments ?? []) : []), [data]);
-  // The preview shows the selected clip's translated captions, like the render will.
-  const selectedId = useEditor((s) => s.selectedId);
-  const captionSegments = data?.clips.find((c) => c.id === selectedId)?.captionSegments ?? segments;
-
-  async function createFromMarks(start: number, end: number) {
-    try {
-      const res = await api<{ clip: Clip }>(`/api/projects/${pid}/clips`, {
-        method: "POST",
-        json: { startSec: start, endSec: end, title: `Clip ${tc(start, false)}` },
-      });
-      await mutate();
-      useEditor.getState().setMarks(null, null);
-      useEditor.getState().select(res.clip);
-      useEditor.getState().setLeftTab("clips");
-    } catch (e) {
-      toast.error(e);
-    }
-  }
 
   if (error) {
     return (
@@ -136,7 +79,7 @@ export default function EditorPage() {
   // Compilation moments go back to their compilation, a joined video to its episode or compilation, a clip project
   // to Projects, any other Gallery video to the Gallery.
   const back = data.momentsOf
-    ? { href: originHref(wid, { kind: "compilation", compilationId: data.momentsOf.id }), label: ORIGIN_LABEL.compilation }
+    ? { href: compilationHref(wid, data.momentsOf.id), label: ORIGIN_LABEL.compilation }
     : data.origin
       ? { href: originHref(wid, data.origin), label: ORIGIN_LABEL[data.origin.kind] }
       : p.clipProject
@@ -172,7 +115,7 @@ export default function EditorPage() {
         ) : p.status === "failed" ? (
           <>
             <Badge tone="bad">Gagal</Badge>
-            {!isAssembled(p.sourceType) && <RetryButton id={p.id} reload={reload} size="xs" />}
+            {retriesInPlace(p.sourceType) && <RetryButton project={p} reload={reload} size="xs" />}
           </>
         ) : (
           <Badge tone="warn">{p.stage ?? p.status}</Badge>
@@ -194,25 +137,16 @@ export default function EditorPage() {
       )}
       {!mediaReady ? (
         <Processing data={data} reload={reload} />
+      ) : isAssembled(p.sourceType) ? (
+        <PostStudio data={data} reload={reload} />
       ) : (
-        <div className="flex min-h-0 flex-1">
-          <LeftPanel data={data} segments={segments} reload={reload} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex min-h-0 flex-1">
-              <Stage project={p} segments={captionSegments} />
-            </div>
-            <div className="h-[230px] shrink-0">
-              <Timeline project={p} segments={segments} clips={data.clips} onCreateFromMarks={data.momentsOf ? undefined : createFromMarks} />
-            </div>
-          </div>
-          <Inspector data={data} reload={reload} />
-        </div>
+        <ClipEditor data={data} reload={reload} focusClip={focusClip} />
       )}
     </div>
   );
 }
 
-function RetryButton({ id, reload, size }: { id: string; reload: () => void; size?: "xs" }) {
+function RetryButton({ project, reload, size }: { project: ProjectDetail["project"]; reload: () => void; size?: "xs" }) {
   const [busy, setBusy] = useState(false);
   return (
     <Button
@@ -220,10 +154,10 @@ function RetryButton({ id, reload, size }: { id: string; reload: () => void; siz
       size={size}
       loading={busy}
       icon={<RotateCw className={size ? "size-3" : "size-4"} />}
-      title="Import ulang video ini dari awal"
+      title={project.sourceType === "prompt" ? "Buat ulang video dari prompt yang sama (kredit ditagih lagi)" : "Import ulang video ini dari awal"}
       onClick={async () => {
         setBusy(true);
-        await retryProject(id).catch(toast.error);
+        await retryProject(project.id).catch(toast.error);
         setBusy(false);
         reload();
       }}
@@ -233,20 +167,28 @@ function RetryButton({ id, reload, size }: { id: string; reload: () => void; siz
   );
 }
 
-const ORIGIN_LABEL = { series: "episode", compilation: "kompilasi" } as const;
+const ORIGIN_LABEL: Record<NonNullable<ProjectDetail["origin"]>["kind"], string> = { series: "episode", compilation: "kompilasi", prompt: "proyek" };
 
-const FIRST_STEP: Record<ProjectSource, string> = { youtube: "Unduh dari YouTube", upload: "Upload diterima", series: "Shot episode digabung", compilation: "Momen digabung" };
+const PROCESS_ORDER = ["queued", "downloading", "processing", "transcribing", "ready"];
+
+const FIRST_STEP: Record<ProjectSource, string> = {
+  youtube: "Unduh dari YouTube",
+  upload: "Upload diterima",
+  series: "Shot episode digabung",
+  compilation: "Momen digabung",
+  prompt: "Video dibuat AI",
+};
 
 function Processing({ data, reload }: { data: ProjectDetail; reload: () => void }) {
   const p = data.project;
+  // A video made in Klipin is not transcribed.
   const steps = [
     { id: "downloading", label: FIRST_STEP[p.sourceType] },
     { id: "processing", label: "Siapkan video & waveform" },
-    { id: "transcribing", label: "Transkrip bertimestamp" },
+    ...(isAssembled(p.sourceType) ? [] : [{ id: "transcribing", label: "Transkrip bertimestamp" }]),
     { id: "ready", label: "Siap diedit" },
   ];
-  const order = ["queued", "downloading", "processing", "transcribing", "ready"];
-  const idx = order.indexOf(p.status);
+  const at = PROCESS_ORDER.indexOf(p.status);
   return (
     <div className="grain flex flex-1 items-center justify-center bg-stage p-6">
       <div className="w-full max-w-md space-y-6 rounded-2xl border border-line bg-panel p-6 shadow-panel">
@@ -259,12 +201,14 @@ function Processing({ data, reload }: { data: ProjectDetail; reload: () => void 
                 <p className="mt-1 text-sm text-muted">{p.error}</p>
               </div>
             </div>
-            {data.origin ? (
-              <Link href={originHref(p.workspaceId, data.origin)} className="text-sm font-medium text-accent hover:underline">
-                Buka {ORIGIN_LABEL[data.origin.kind]}
-              </Link>
-            ) : isAssembled(p.sourceType) ? null : (
-              <RetryButton id={p.id} reload={reload} />
+            {retriesInPlace(p.sourceType) ? (
+              <RetryButton project={p} reload={reload} />
+            ) : (
+              data.origin && (
+                <Link href={originHref(p.workspaceId, data.origin)} className="text-sm font-medium text-accent hover:underline">
+                  Buka {ORIGIN_LABEL[data.origin.kind]}
+                </Link>
+              )
             )}
           </>
         ) : (
@@ -274,8 +218,9 @@ function Processing({ data, reload }: { data: ProjectDetail; reload: () => void 
               <p className="text-sm text-muted">Kamu boleh menutup halaman ini — proses tetap berjalan di server.</p>
             </div>
             <ol className="space-y-3">
-              {steps.map((s, i) => {
-                const state = idx > i + 1 || (idx === i + 1 && s.id === "ready") ? "done" : idx === i + 1 ? "active" : "todo";
+              {steps.map((s) => {
+                const pos = PROCESS_ORDER.indexOf(s.id);
+                const state = at > pos || (at === pos && s.id === "ready") ? "done" : at === pos ? "active" : "todo";
                 return (
                   <li key={s.id} className="space-y-1.5">
                     <div className="flex items-center gap-2.5 text-sm">

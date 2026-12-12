@@ -10,6 +10,13 @@ export type Tone = "neutral" | "ok" | "warn" | "bad" | "ai";
 
 export type CardAction = { label: string; icon: ReactNode; danger?: boolean; run: () => Promise<unknown> };
 
+/** A card's tag: the kind's icon and a short word (language, format). */
+export const cardTag = (Icon: ComponentType<{ className?: string }>, text: string) => (
+  <>
+    <Icon className="size-3" /> {text}
+  </>
+);
+
 /** One card of the Projects or Gallery grid. */
 export type CardData = {
   key: string;

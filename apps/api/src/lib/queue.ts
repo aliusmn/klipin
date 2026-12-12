@@ -26,10 +26,11 @@ export type JobData =
   | { kind: "shot-video"; shotId: string; quality: VideoQuality; chargeId: string | null }
   | { kind: "episode-assemble"; episodeId: string; chargeId: string | null }
   | { kind: "compilation-analyze"; compilationId: string }
-  | { kind: "compilation-assemble"; compilationId: string; chargeId: string | null };
+  | { kind: "compilation-assemble"; compilationId: string; chargeId: string | null }
+  | { kind: "prompt-video"; promptVideoId: string; chargeId: string | null };
 
 /** Jobs that mostly wait on the network (LLM, media generation, uploads) run on the light queue; everything else is heavy. */
-const LIGHT_JOBS = new Set<JobData["kind"]>(["suggest", "publish", "character-sheet", "episode-write", "shot-video", "compilation-analyze"]);
+const LIGHT_JOBS = new Set<JobData["kind"]>(["suggest", "publish", "character-sheet", "episode-write", "shot-video", "prompt-video", "compilation-analyze"]);
 
 export const QUEUE_HEAVY = "klipin-media"; // ffmpeg, whisper, yt-dlp
 export const QUEUE_LIGHT = "klipin-net"; // LLM calls, uploads

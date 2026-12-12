@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
 import { Pause, Play, Repeat, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
 import type { Project, Segment } from "@/lib/api";
-import { CANVAS, chunkWords, HOLDING_OPENINGS, openingLength, openingTextStyle, outlinedText, patchDesign, textLookStyle, wordsFromSegments, type ClipDesign } from "@/lib/design";
+import { CANVAS, chunkWords, HOLDING_OPENINGS, openingLength, outlinedText, patchDesign, textLookStyle, wordsFromSegments, type ClipDesign } from "@/lib/design";
 import { leftAt, useReframePlan } from "@/lib/reframe";
 import { tc } from "@/lib/time";
+import { OpeningText, openingWrapWidth } from "../OpeningText";
 import { cn, IconButton } from "../ui";
 import { useEditor } from "./store";
 import { useOpeningPreview } from "./useOpeningPreview";
@@ -313,15 +314,15 @@ export function Stage({ project, segments }: { project: Project; segments: Segme
             {showOpening && d.opening.template !== "intro-video" && openingText && (
               <div
                 className="absolute left-1/2 cursor-ns-resize text-center"
-                style={{ top: d.opening.y * H, transform: "translate(-50%,-50%)", width: W - 96 * k }}
+                style={{ top: d.opening.y * H, transform: "translate(-50%,-50%)", width: openingWrapWidth(d.opening, W) }}
                 onPointerDown={(e) => {
                   const y0 = d.opening.y;
                   drag(e, (_dx, dy) => setD({ opening: { ...d.opening, y: Math.round((y0 + dy) * 1000) / 1000 } }));
                 }}
               >
-                <span key={`${draft?.id}-${opening.session}-${rel < 0.1 ? 0 : 1}`} className={`opening-${d.opening.animation}`} style={openingTextStyle(d.opening, k)}>
+                <OpeningText key={`${draft?.id}-${opening.session}-${rel < 0.1 ? 0 : 1}`} className={`opening-${d.opening.animation}`} o={d.opening} k={k}>
                   {openingText}
-                </span>
+                </OpeningText>
               </div>
             )}
             {reframing && (reframe.analysing || reframe.failed) && (

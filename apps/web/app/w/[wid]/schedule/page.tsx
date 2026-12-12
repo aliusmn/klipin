@@ -79,6 +79,7 @@ export default function SchedulePage() {
                       <Link href={`/w/${wid}/p/${p.projectId}`} className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium hover:underline">{p.clipTitle}</span>
                         <span className="block truncate text-[10px] text-muted">{p.accountName ?? "Manual"}</span>
+                        {p.warning && <span className="block truncate text-[10px] text-warn" title={p.warning}>{p.warning}</span>}
                       </Link>
                       <Badge tone={p.status === "published" ? "ok" : p.status === "failed" ? "bad" : p.status === "scheduled" ? "accent" : "warn"}>{p.status}</Badge>
                       {p.url && (

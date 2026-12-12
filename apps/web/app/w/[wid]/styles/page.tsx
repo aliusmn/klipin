@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Check, Plus, Star, Trash2 } from "lucide-react";
 import { api, fetcher, type DesignPreset, type WorkspaceDetail } from "@/lib/api";
-import { openingTextStyle, outlinedText, type ClipDesign } from "@/lib/design";
+import { outlinedText, type ClipDesign } from "@/lib/design";
+import { OpeningText, openingWrapWidth } from "@/components/OpeningText";
 import { usePresets } from "@/lib/presets";
 import { Shell } from "@/components/Shell";
 import { AssetLibrary, DesignEditor } from "@/components/DesignEditor";
@@ -224,8 +225,10 @@ function StylePreview({ d }: { d: ClipDesign }) {
           </div>
         )}
         {d.opening.enabled && d.opening.template !== "intro-video" && (
-          <div className="absolute left-1/2 text-center" style={{ top: d.opening.y * H, transform: "translate(-50%,-50%)", width: W - 96 }}>
-            <span style={openingTextStyle(d.opening, 1)}>Contoh hook pembuka</span>
+          <div className="absolute left-1/2 text-center" style={{ top: d.opening.y * H, transform: "translate(-50%,-50%)", width: openingWrapWidth(d.opening, W) }}>
+            <OpeningText o={d.opening} k={1}>
+              Contoh hook pembuka
+            </OpeningText>
           </div>
         )}
       </div>

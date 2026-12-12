@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@shared/frames": [
+        "../api/src/lib/frames.ts"
       ]
     }
   },

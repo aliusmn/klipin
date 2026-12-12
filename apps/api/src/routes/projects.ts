@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
+import { FINISHED_STATUSES } from "../db/schema.js";
 import { HttpError, isUuid, loadProject, requireMember, requireUser } from "../http/guard.js";
 import { sendFile } from "../http/sendFile.js";
 import { enqueue } from "../lib/queue.js";
@@ -28,6 +29,7 @@ import {
   startSuggestRun,
 } from "../lib/jobs.js";
 import { whisperCredits } from "../lib/plans.js";
+import { regeneratePromptVideo } from "../lib/promptVideos.js";
 
 const language = z.enum(["id", "en", "auto"]).default("auto");
 
@@ -42,18 +44,29 @@ const suggestBody = z.object({
 
 const segmentSchema = z.object({ start: z.number().min(0), end: z.number().min(0), text: z.string().max(2000) });
 
-/** The series episode or compilation a joined video's project belongs to; null for imported videos. */
+/** What a video made in Klipin was made from (series episode, compilation, prompt), for its page; null for imports. */
 async function assembledFrom(project: { id: string; sourceType: string }) {
   if (project.sourceType === "series") {
     const [e] = await db
-      .select({ seriesId: schema.episodes.seriesId, episodeId: schema.episodes.id })
+      .select({ seriesId: schema.episodes.seriesId, episodeId: schema.episodes.id, seriesTitle: schema.series.title, episodeTitle: schema.episodes.title })
       .from(schema.episodes)
+      .innerJoin(schema.series, eq(schema.series.id, schema.episodes.seriesId))
       .where(eq(schema.episodes.projectId, project.id));
     return e ? { kind: "series" as const, ...e } : null;
   }
   if (project.sourceType === "compilation") {
-    const [c] = await db.select({ compilationId: schema.compilations.id }).from(schema.compilations).where(eq(schema.compilations.projectId, project.id));
+    const [c] = await db
+      .select({ compilationId: schema.compilations.id, title: schema.compilations.title, theme: schema.compilations.theme })
+      .from(schema.compilations)
+      .where(eq(schema.compilations.projectId, project.id));
     return c ? { kind: "compilation" as const, ...c } : null;
+  }
+  if (project.sourceType === "prompt") {
+    const [v] = await db
+      .select({ promptVideoId: schema.promptVideos.id, prompt: schema.promptVideos.prompt, aspect: schema.promptVideos.aspect, durationSec: schema.promptVideos.durationSec })
+      .from(schema.promptVideos)
+      .where(eq(schema.promptVideos.projectId, project.id));
+    return v ? { kind: "prompt" as const, ...v } : null;
   }
   return null;
 }
@@ -167,6 +180,7 @@ export async function projectRoutes(app: FastifyInstance) {
             status: schema.publications.status,
             url: schema.publications.url,
             error: schema.publications.error,
+            warning: schema.publications.warning,
             scheduledAt: schema.publications.scheduledAt,
             createdAt: schema.publications.createdAt,
             method: schema.publications.method,
@@ -236,6 +250,10 @@ export async function projectRoutes(app: FastifyInstance) {
     if (project.sourceType === "series") throw new HttpError(400, "Video episode dibuat ulang dengan menggabung ulang di halaman episodenya");
     if (project.sourceType === "compilation") throw new HttpError(400, "Video kompilasi dibuat ulang dengan menggabung ulang di halaman kompilasinya");
     const ws = await getWorkspace(project.workspaceId);
+    if (project.sourceType === "prompt") {
+      await regeneratePromptVideo(project.id, null, ws, userId);
+      return { ok: true };
+    }
     sourceGone(project, ws);
     await db
       .update(schema.projects)
@@ -250,7 +268,7 @@ export async function projectRoutes(app: FastifyInstance) {
     const userId = await requireUser(req);
     const { project } = await loadProject(userId, req.params.pid);
     const body = z.object({ language }).parse(req.body ?? {});
-    if (!["ready", "failed"].includes(project.status)) throw new HttpError(409, "Project masih diproses");
+    if (!FINISHED_STATUSES.includes(project.status)) throw new HttpError(409, "Project masih diproses");
     const ws = await getWorkspace(project.workspaceId);
     sourceGone(project, ws);
     if (!project.durationSec) throw new HttpError(409, "Video belum selesai diproses");

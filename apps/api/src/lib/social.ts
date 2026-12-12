@@ -51,8 +51,9 @@ const graph = (pathAndQuery: string) => `https://graph.facebook.com/${config.oau
 
 /** Meta permissions per platform; both go through the Facebook login dialog of the same app. */
 const META_SCOPES: Record<"facebook" | "instagram", string[]> = {
-  // Reels publishing needs only the three Page permissions; read_insights powers the play-count statistics.
-  facebook: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "read_insights"],
+  // Reels publishing needs the three Page permissions; the Reel's thumbnail also needs pages_manage_engagement and
+  // pages_read_user_content, and read_insights powers the play-count statistics.
+  facebook: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement", "pages_read_user_content", "read_insights"],
   instagram: [
     "pages_show_list",
     "pages_read_engagement",
@@ -303,9 +304,12 @@ type PublishInput = {
   language?: string | null;
   accessToken: string;
   externalId: string;
+  /** The clip's cover: a full-size frame (for platforms that take an image) and its second (for those that pick a frame). */
+  cover: { file: string; atSec: number };
   onStatus?: (status: "uploading" | "processing") => Promise<void> | void;
 };
-type PublishResult = { externalId: string; url: string };
+/** `warning`: a step after the post itself that failed, such as the thumbnail; the post still counts as published. */
+type PublishResult = { externalId: string; url: string; warning?: string };
 
 /** YouTube rejects titles/descriptions containing "<" or ">". */
 const noAngles = (s: string) => s.replace(/[<>]/g, "");
@@ -378,7 +382,9 @@ async function publishYouTube(i: PublishInput): Promise<PublishResult> {
     body: fs.readFileSync(i.file),
   });
   const video = await json<{ id: string }>(put, "YouTube upload");
-  return { externalId: video.id, url: `https://www.youtube.com/shorts/${video.id}` };
+  await i.onStatus?.("processing");
+  const warning = await coverWarning(() => setYouTubeThumbnail(i, video.id));
+  return { externalId: video.id, url: `https://www.youtube.com/shorts/${video.id}`, warning };
 }
 
 /** Title + description as one text, for platforms where the title is missing or mostly hidden. */
@@ -398,6 +404,78 @@ async function uploadToRupload(url: string, i: PublishInput, label: string) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Platforms apply an uploaded thumbnail only once the video is processed; wait for that up to ten minutes. */
+const COVER_POLL_MS = 10_000;
+const COVER_POLL_TRIES = 60;
+
+/** Run a post's thumbnail step. Its failure must not fail (and so repost) the published video: it becomes a warning. */
+async function coverWarning(step: () => Promise<void>): Promise<string | undefined> {
+  try {
+    await step();
+    return undefined;
+  } catch (err) {
+    return `Thumbnail tidak terpasang: ${(err as Error).message}`.slice(0, 1000);
+  }
+}
+
+/** Poll `status()` until it returns `ready`; fail on one of the `failed` states or after COVER_POLL_TRIES. */
+async function untilProcessed(platform: string, status: () => Promise<string | undefined>, ready: string, failed: string[]) {
+  for (let attempt = 0; ; attempt++) {
+    const st = await status();
+    if (st === ready) return;
+    if (st && failed.includes(st)) throw new Error(`${platform} gagal memproses video (${st})`);
+    if (attempt >= COVER_POLL_TRIES) throw new Error(`${platform} terlalu lama memproses video`);
+    await sleep(COVER_POLL_MS);
+  }
+}
+
+async function setYouTubeThumbnail(i: PublishInput, videoId: string) {
+  const auth = { authorization: `Bearer ${i.accessToken}` };
+  await untilProcessed(
+    "YouTube",
+    async () => {
+      const v = await json<{ items?: Array<{ processingDetails?: { processingStatus?: string } }> }>(
+        await fetch(`https://www.googleapis.com/youtube/v3/videos?part=processingDetails&id=${videoId}`, { headers: auth }),
+        "YouTube status",
+      );
+      return v.items?.[0]?.processingDetails?.processingStatus;
+    },
+    "succeeded",
+    ["failed", "terminated"],
+  );
+  const res = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "image/jpeg" },
+    body: fs.readFileSync(i.cover.file),
+  });
+  await json(res, "YouTube thumbnail").catch((err: Error) => {
+    throw res.status === 403 ? new Error(`${err.message}. Thumbnail kustom butuh channel yang terverifikasi (youtube.com/verify)`) : err;
+  });
+}
+
+async function setFacebookThumbnail(i: PublishInput, videoId: string) {
+  await untilProcessed(
+    "Facebook",
+    async () => {
+      const v = await json<{ status?: { video_status?: string } }>(
+        await fetch(graph(`${videoId}?fields=status&access_token=${encodeURIComponent(i.accessToken)}`)),
+        "Facebook status",
+      );
+      return v.status?.video_status;
+    },
+    "ready",
+    ["error", "expired"],
+  );
+  const form = new FormData();
+  form.append("source", new Blob([fs.readFileSync(i.cover.file)], { type: "image/jpeg" }), "cover.jpg");
+  form.append("is_preferred", "true");
+  form.append("access_token", i.accessToken);
+  const res = await fetch(graph(`${videoId}/thumbnails`), { method: "POST", body: form });
+  await json(res, "Facebook thumbnail").catch((err: Error) => {
+    throw res.status === 403 ? new Error(`${err.message}. Hubungkan ulang akun Facebook agar izin thumbnail aktif`) : err;
+  });
+}
 
 async function publishTikTok(i: PublishInput): Promise<PublishResult> {
   const auth = { authorization: `Bearer ${i.accessToken}`, "content-type": "application/json; charset=UTF-8" };
@@ -423,7 +501,14 @@ async function publishTikTok(i: PublishInput): Promise<PublishResult> {
       method: "POST",
       headers: auth,
       body: JSON.stringify({
-        post_info: { title: caption, privacy_level: privacy, disable_comment: false, disable_duet: false, disable_stitch: false },
+        post_info: {
+          title: caption,
+          privacy_level: privacy,
+          disable_comment: false,
+          disable_duet: false,
+          disable_stitch: false,
+          video_cover_timestamp_ms: Math.round(i.cover.atSec * 1000),
+        },
         source_info: { source: "FILE_UPLOAD", video_size: size, chunk_size: chunkSize, total_chunk_count: totalChunks },
       }),
     }),
@@ -514,7 +599,8 @@ async function publishFacebook(i: PublishInput): Promise<PublishResult> {
     }),
     "Facebook Reels publish",
   );
-  return { externalId: start.video_id, url: `https://www.facebook.com/reel/${start.video_id}` };
+  const warning = await coverWarning(() => setFacebookThumbnail(i, start.video_id));
+  return { externalId: start.video_id, url: `https://www.facebook.com/reel/${start.video_id}`, warning };
 }
 
 /**
@@ -532,6 +618,7 @@ async function publishInstagram(i: PublishInput): Promise<PublishResult> {
         // Instagram has no title field and indexes at most 30 hashtags of the caption.
         caption: captionOf(i, 2200),
         share_to_feed: true,
+        thumb_offset: Math.round(i.cover.atSec * 1000),
         access_token: i.accessToken,
       }),
     }),

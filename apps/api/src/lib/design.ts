@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPENING_FRAMES } from "./frames.js";
 import { TTS_PROVIDERS } from "./tts/index.js";
 
 /**
@@ -7,7 +8,8 @@ import { TTS_PROVIDERS } from "./tts/index.js";
  * The web editor mirrors this file in apps/web/lib/design.ts — keep them in sync.
  */
 
-const FONTS = ["Montserrat", "Poppins", "Anton", "Bebas Neue", "Bangers", "Inter"] as const;
+export const FONTS = ["Montserrat", "Poppins", "Anton", "Bebas Neue", "Bangers", "Inter"] as const;
+export type FontName = (typeof FONTS)[number];
 const SOUNDS = ["none", "whoosh", "ding", "boom", "riser", "pop", "asset"] as const;
 /** hook-overlay: hook over the playing clip · freeze-frame: the first frame holds still under the hook (and voice-over), then the clip plays
  *  · hook-card: separate title card · intro-video: the workspace's own intro clip. */
@@ -100,6 +102,8 @@ export const designSchema = z.object({
     y: unit,
     /** true: the text sits on one box · false: outlined text without a box. */
     box: z.boolean(),
+    /** Frame style of the box (shapes in frames.ts), in `bgColor`; opacity applies to the box fill. */
+    frame: z.enum(OPENING_FRAMES),
     boxOpacity: z.number().min(0.1).max(1),
     /** Corner radius of the box, px on a 1080-wide canvas (0 = square corners). */
     boxRadius: z.number().min(0).max(80),
@@ -184,6 +188,7 @@ export const DEFAULT_DESIGN: ClipDesign = {
     bgColor: "#e11d48",
     y: 0.42,
     box: true,
+    frame: "solid",
     boxOpacity: 1,
     boxRadius: 0,
     uppercase: false,

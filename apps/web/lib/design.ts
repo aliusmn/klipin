@@ -3,6 +3,8 @@
  * Positions are normalised (0..1, centre-based); font sizes are px on a 1080-wide canvas.
  */
 
+import type { OpeningFrame } from "@shared/frames";
+
 export const FONTS = ["Montserrat", "Poppins", "Anton", "Bebas Neue", "Bangers", "Inter"] as const;
 export type FontName = (typeof FONTS)[number];
 type Sound = "none" | "whoosh" | "ding" | "boom" | "riser" | "pop" | "asset";
@@ -56,6 +58,8 @@ export type ClipDesign = {
     y: number;
     /** true: the text sits on one box · false: outlined text without a box. */
     box: boolean;
+    /** Frame style of the box, in `bgColor`; opacity applies to the box fill. */
+    frame: OpeningFrame;
     boxOpacity: number;
     /** Corner radius of the box, px on a 1080-wide canvas (0 = square corners). */
     boxRadius: number;
@@ -101,6 +105,22 @@ export const OPENING_TEMPLATES = [
   { id: "hook-card" as const, label: "Title Card", desc: "Kartu judul terpisah sebelum clip dimulai — cocok untuk cerita dramatis." },
   { id: "intro-video" as const, label: "Intro Video", desc: "Pakai video intro/bumper milikmu dari Aset (menu Preset Gaya)." },
 ];
+
+/** Picker labels of the hook's box frames (their shapes: apps/api/src/lib/frames.ts). */
+export const OPENING_FRAME_LABELS: Record<OpeningFrame, string> = {
+  solid: "Polos",
+  shadow: "Bayangan",
+  sticker: "Stiker",
+  outline: "Garis",
+  double: "Ganda",
+  neon: "Neon",
+  torn: "Kertas sobek",
+  brush: "Spidol",
+  stamp: "Prangko",
+  tape: "Selotip",
+  bubble: "Balon dialog",
+  burst: "Ledakan",
+};
 
 /** How the opening hook text appears; it always fades out. */
 export const OPENING_ANIMATIONS = [
@@ -228,27 +248,33 @@ export function chunkWords(words: Word[], perChunk: number): Word[][] {
 }
 
 /** CSS approximating ffmpeg/libass outlined text. */
-// Mirrors of OPENING_OUTLINE, OPENING_PADDING and CARD_TEXT_SCALE in apps/api/src/lib/render.ts — keep in sync.
+// Mirrors of OPENING_OUTLINE, OPENING_PADDING, CARD_TEXT_SCALE and OPENING_LINE_HEIGHT (the lineHeight below) in
+// apps/api/src/lib/render.ts — keep in sync.
 const OPENING_OUTLINE = 6;
 const OPENING_PADDING = 22;
 const CARD_TEXT_SCALE = 1.1;
 
+/** Canvas px per 1080-canvas px of the opening hook in a preview at scale `k` (title cards show it larger). */
+export const openingScale = (o: ClipDesign["opening"], k: number) => k * (o.template === "hook-card" ? CARD_TEXT_SCALE : 1);
+
 /**
  * Look of the opening hook text in a preview at canvas scale `k`, mirroring openingAss() in
- * apps/api/src/lib/render.ts: one padded box with rounded corners, or outlined text. Title cards show it larger.
+ * apps/api/src/lib/render.ts: padded text for a box (OpeningText draws its frame), or outlined text. Title cards show it larger.
  */
 export function openingTextStyle(o: ClipDesign["opening"], k: number): React.CSSProperties {
-  const s = k * (o.template === "hook-card" ? CARD_TEXT_SCALE : 1);
-  const alpha = Math.round(o.boxOpacity * 255).toString(16).padStart(2, "0");
+  const s = openingScale(o, k);
   return {
     display: "inline-block",
     fontFamily: o.font,
     fontWeight: 800,
     fontSize: o.size * s,
     lineHeight: 1.15,
+    textAlign: "center",
+    // The renderer breaks the hook into lines as even as possible (layoutOpening in apps/api/src/lib/render.ts).
+    textWrap: "balance",
     textTransform: o.uppercase ? "uppercase" : undefined,
     ...(o.box
-      ? { color: o.color, background: `${o.bgColor}${alpha}`, padding: OPENING_PADDING * s, borderRadius: o.boxRadius * s }
+      ? { color: o.color, padding: OPENING_PADDING * s }
       : outlinedText(o.color, OPENING_OUTLINE, o.bgColor, s)),
     ["--slide" as string]: `${120 * k}px`,
   };

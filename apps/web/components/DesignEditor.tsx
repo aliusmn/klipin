@@ -9,6 +9,7 @@ import {
   FONTS,
   LAYOUT_TEMPLATES,
   OPENING_ANIMATIONS,
+  OPENING_FRAME_LABELS,
   OPENING_TEMPLATES,
   SOUNDS,
   fillCrop,
@@ -18,7 +19,9 @@ import {
   type FontName,
   type TextLook,
 } from "@/lib/design";
+import { OPENING_FRAMES, ROUNDED_FRAMES } from "@shared/frames";
 import { playSfx } from "@/lib/openingAudio";
+import { OpeningText } from "./OpeningText";
 import { useBilling } from "./Shell";
 import { Button, cn, ColorInput, Field, Input, Segmented, Select, Slider, Textarea, Toggle, toast } from "./ui";
 import { VoiceChoice, VoicePreviewButton } from "./voice";
@@ -42,6 +45,9 @@ export function Section({ title, icon, children, defaultOpen = true, right }: { 
 
 const fontOptions = FONTS.map((f) => ({ value: f, label: f }));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+/** Hook size and canvas scale of the frame samples in the frame picker. */
+const FRAME_SAMPLE_SIZE = 80;
+const FRAME_SAMPLE_SCALE = 0.22;
 
 function useAssets(wid: string) {
   return useSWR<{ assets: Asset[] }>(`/api/workspaces/${wid}/assets`, fetcher);
@@ -394,9 +400,29 @@ export function DesignEditor({
                     <Toggle checked={o.uppercase} onChange={(uppercase) => set({ opening: { ...o, uppercase } })} label={<span className="text-xs">HURUF BESAR</span>} />
                   </div>
                   {o.box && (
+                    <Field label="Bingkai">
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {OPENING_FRAMES.map((frame) => (
+                          <button
+                            key={frame}
+                            onClick={() => set({ opening: { ...o, frame } })}
+                            className={cn("flex flex-col items-center gap-2 rounded-lg border px-1 pb-1.5 pt-3.5 text-[10px]", o.frame === frame ? "border-accent bg-accent-soft text-accent" : "border-line text-muted hover:text-fg")}
+                          >
+                            <OpeningText o={{ ...o, frame, template: "hook-overlay", size: FRAME_SAMPLE_SIZE }} k={FRAME_SAMPLE_SCALE}>
+                              Aa
+                            </OpeningText>
+                            {OPENING_FRAME_LABELS[frame]}
+                          </button>
+                        ))}
+                      </div>
+                    </Field>
+                  )}
+                  {o.box && (
                     <div className="grid grid-cols-2 gap-3">
                       <Slider label="Kepekatan kotak" value={o.boxOpacity} min={0.1} max={1} onChange={(boxOpacity) => set({ opening: { ...o, boxOpacity } })} format={pct} />
-                      <Slider label="Sudut kotak" value={o.boxRadius} min={0} max={80} step={1} onChange={(boxRadius) => set({ opening: { ...o, boxRadius } })} format={(n) => `${n}px`} />
+                      {ROUNDED_FRAMES.has(o.frame) && (
+                        <Slider label="Sudut kotak" value={o.boxRadius} min={0} max={80} step={1} onChange={(boxRadius) => set({ opening: { ...o, boxRadius } })} format={(n) => `${n}px`} />
+                      )}
                     </div>
                   )}
                   <Field label="Animasi masuk">

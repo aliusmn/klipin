@@ -128,6 +128,10 @@ services:
           path: ./apps/web
           target: /app/apps/web
           ignore: [node_modules/, .next/, tsconfig.tsbuildinfo]
+        # Frame geometry shared with the renderer (the "@shared/frames" path in apps/web/tsconfig.json).
+        - action: sync
+          path: ./apps/api/src/lib/frames.ts
+          target: /app/apps/api/src/lib/frames.ts
         - { action: rebuild, path: ./apps/web/package.json }
         - { action: rebuild, path: ./package-lock.json }
 

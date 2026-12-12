@@ -244,19 +244,30 @@ export type Billing = {
 };
 
 type ProjectStatus = "queued" | "downloading" | "processing" | "transcribing" | "ready" | "failed";
+/** Still being worked on (downloaded, generated, processed or transcribed): not ready and not failed. */
+export const isWorking = (status: ProjectStatus) => status !== "ready" && status !== "failed";
 export type Segment = { start: number; end: number; text: string };
 
-/** "series": an assembled AI series episode (Serial AI); "compilation": joined moments (Kompilasi). Neither is imported. */
-export type ProjectSource = "upload" | "youtube" | "series" | "compilation";
+/**
+ * "series": an assembled AI series episode (Serial AI); "compilation": joined moments (Kompilasi); "prompt": a video
+ * generated from the user's prompt (Video dari prompt). None of them is imported.
+ */
+export type ProjectSource = "upload" | "youtube" | "series" | "compilation" | "prompt";
 
 /**
- * Projects whose video was joined inside Klipin. They are re-made from their series episode or compilation (never
- * re-imported), and are reached through it rather than listed in Projects.
+ * Projects whose video was made inside Klipin. They are re-made from their series episode, compilation or prompt video
+ * (never re-imported), and are reached through it rather than listed in Projects as videos.
  */
-export const isAssembled = (source: ProjectSource) => source === "series" || source === "compilation";
+export const isAssembled = (source: ProjectSource) => source !== "upload" && source !== "youtube";
 
-/** The series episode or compilation a joined video's project belongs to. */
-export type ProjectOrigin = { kind: "series"; seriesId: string; episodeId: string } | { kind: "compilation"; compilationId: string };
+/** Whether a failed project is retried from its own page: imports re-import, a prompt video is generated again. */
+export const retriesInPlace = (source: ProjectSource) => source !== "series" && source !== "compilation";
+
+/** What a video made in Klipin was made from, shown beside it on its page. */
+export type ProjectOrigin =
+  | { kind: "series"; seriesId: string; episodeId: string; seriesTitle: string; episodeTitle: string | null }
+  | { kind: "compilation"; compilationId: string; title: string; theme: string }
+  | { kind: "prompt"; promptVideoId: string; prompt: string; aspect: PromptVideo["aspect"]; durationSec: number };
 
 /** Import a failed project again: download or upload processing from the start. */
 export const retryProject = (id: string) => api(`/api/projects/${id}/retry`, { method: "POST" });
@@ -264,8 +275,20 @@ export const retryProject = (id: string) => api(`/api/projects/${id}/retry`, { m
 /** Turn a Gallery video into a clip project, listed under Projects. */
 export const openClipProject = (id: string) => api(`/api/projects/${id}/clip-project`, { method: "POST" });
 
-export const originHref = (wid: string, o: ProjectOrigin) =>
-  o.kind === "series" ? `/w/${wid}/series/${o.seriesId}/e/${o.episodeId}` : `/w/${wid}/compilations/${o.compilationId}`;
+export const compilationHref = (wid: string, compilationId: string) => `/w/${wid}/compilations/${compilationId}`;
+export const projectThumb = (projectId: string) => `/api/projects/${projectId}/thumb`;
+
+/** Where a made-in-Klipin video is managed: its episode, its compilation, or (a prompt video) the Projects list. */
+export function originHref(wid: string, o: ProjectOrigin) {
+  switch (o.kind) {
+    case "series":
+      return `/w/${wid}/series/${o.seriesId}/e/${o.episodeId}`;
+    case "compilation":
+      return compilationHref(wid, o.compilationId);
+    case "prompt":
+      return `/w/${wid}`;
+  }
+}
 
 export type Project = {
   id: string;
@@ -360,6 +383,8 @@ export type Publication = {
   status: PubStatus;
   url: string | null;
   error: string | null;
+  /** A step after a successful post that failed, such as the thumbnail. */
+  warning: string | null;
   scheduledAt: string | null;
   createdAt?: string;
   /** Null for manual posts. */
@@ -558,6 +583,23 @@ export type Compilation = {
 
 /** A compilation as listed in Projects. */
 export type CompilationSummary = Compilation & { moments: number };
+
+/** A video generated from the user's own prompt. Its project carries the progress and, once ready, its one clip. */
+export type PromptVideo = {
+  id: string;
+  prompt: string;
+  aspect: "9:16" | "16:9";
+  durationSec: number;
+  projectId: string;
+  clipId: string | null;
+  /** The project's. */
+  status: ProjectStatus;
+  error: string | null;
+  createdAt: string;
+};
+
+/** Length limits of a prompt video, the credits of every allowed length (keyed by seconds) and of the AI post text. */
+export type PromptVideoRules = { minSec: number; maxSec: number; credits: Record<number, number>; postCredits: number };
 
 /** One moment: a clip in its source project, with the label shown while it plays. */
 export type CompilationItem = {

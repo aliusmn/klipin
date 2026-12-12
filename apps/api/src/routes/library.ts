@@ -176,6 +176,7 @@ export async function libraryRoutes(app: FastifyInstance) {
         scheduledAt: schema.publications.scheduledAt,
         url: schema.publications.url,
         error: schema.publications.error,
+        warning: schema.publications.warning,
         socialAccountId: schema.publications.socialAccountId,
         accountName: schema.socialAccounts.displayName,
       })

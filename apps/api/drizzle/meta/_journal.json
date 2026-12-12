@@ -120,6 +120,20 @@
       "when": 1796943724195,
       "tag": "0016_episode_narration",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797042822439,
+      "tag": "0017_post_cover",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797047018459,
+      "tag": "0018_prompt_videos",
+      "breakpoints": true
     }
   ]
 }

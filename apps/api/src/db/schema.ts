@@ -163,19 +163,22 @@ export const workspaceMembers = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
 );
 
-type ProjectStatus =
+export type ProjectStatus =
   | "queued"
   | "downloading"
   | "processing"
   | "transcribing"
   | "ready"
   | "failed";
+/** A project in one of these is not being worked on: it can be worked on again (retried, transcribed) or deleted. */
+export const FINISHED_STATUSES: ProjectStatus[] = ["ready", "failed"];
 
 /**
  * "series": assembled from an AI series episode (see `episodes`); "compilation": joined from moments of other
- * projects (see `compilations`). Neither is imported.
+ * projects (see `compilations`); "prompt": one video generated from the user's prompt (see `promptVideos`). None of
+ * them is imported.
  */
-export type ProjectSource = "upload" | "youtube" | "series" | "compilation";
+export type ProjectSource = "upload" | "youtube" | "series" | "compilation" | "prompt";
 
 export const projects = pgTable(
   "projects",
@@ -292,6 +295,8 @@ export const clips = pgTable(
     error: text("error"),
     renderedAt: timestamp("rendered_at", { withTimezone: true }),
     outputBytes: integer("output_bytes"),
+    /** Second of the rendered file used as its cover (Klipin thumbnail and the posts' thumbnail); null before rendering. */
+    coverSec: real("cover_sec"),
     /** Set when the rendered file was deleted after the plan's retention period. */
     fileExpiredAt: timestamp("file_expired_at", { withTimezone: true }),
     ...timestamps,
@@ -404,6 +409,8 @@ export const publications = pgTable(
     externalId: text("external_id"),
     url: text("url"),
     error: text("error"),
+    /** Something that went wrong after the post itself succeeded (e.g. the thumbnail was not applied). */
+    warning: text("warning"),
     stats: jsonb("stats").$type<PostStats>(),
     statsAt: timestamp("stats_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -723,4 +730,33 @@ export const compilationItems = pgTable(
     ...timestamps,
   },
   (t) => [index("compilation_items_compilation_idx").on(t.compilationId, t.position), uniqueIndex("compilation_items_clip_idx").on(t.compilationId, t.clipId)],
+);
+
+// ───────────────────────────── Videos from a prompt ─────────────────────────────
+
+/**
+ * One video the video engine generates from the user's own prompt. Its project (sourceType "prompt") is created with
+ * it and carries the progress ("downloading" while generating, then "ready" or "failed"); once generated, the project
+ * holds one clip that is posted as it is, or with a watermark added in the editor.
+ */
+export const promptVideos = pgTable(
+  "prompt_videos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** Sent to the video engine word for word. */
+    prompt: text("prompt").notNull(),
+    aspect: text("aspect").$type<Aspect>().notNull(),
+    durationSec: integer("duration_sec").notNull(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** Set once the video is generated. */
+    clipId: uuid("clip_id").references(() => clips.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [index("prompt_videos_workspace_idx").on(t.workspaceId, t.createdAt)],
 );
